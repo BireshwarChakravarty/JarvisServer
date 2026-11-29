@@ -54,6 +54,8 @@ jobs:
           mkdir -p archive
           ditto -c -k --keepParent "$APP" archive/JARVIS-macOS-AppleSilicon.zip
           mv "$(ls dist/*.dmg | head -1)" archive/JARVIS-2-macOS-AppleSilicon.dmg
+          # JARVIS 2's exact source code, as it was at that commit
+          git archive --format=tar.gz --prefix=JARVIS-2.0.39/ -o archive/JARVIS-2-source.tar.gz "$V2_COMMIT"
           # JARVIS 2's own installer, pointed at this archive instead of the latest release
           sed 's#releases/download/jarvis-latest/#releases/download/jarvis-v2-final/#' scripts/install-app.sh > archive/install-v2.sh
           grep -q "jarvis-v2-final" archive/install-v2.sh
@@ -64,10 +66,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTES="The last working JARVIS 2 (the Python app), release $V2_VERSION, built from commit ${V2_COMMIT::7}, kept for reference after JARVIS 3 was rebuilt from scratch. Install with: curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/jarvis-v2-final/install-v2.sh | bash  — note this replaces JARVIS 3 in /Applications (they share a name and identity). The source code is attached to this release by GitHub."
-          # the tag first, pushed with git (as the main release does); the API won't create it here
-          git tag -f "$TAG" "$V2_COMMIT"
-          git push -f origin "refs/tags/$TAG"
+          NOTES="The last working JARVIS 2 (the Python app), release $V2_VERSION, built from commit ${V2_COMMIT::7}, kept for reference after JARVIS 3 was rebuilt from scratch. Install with: curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/jarvis-v2-final/install-v2.sh | bash  — note this replaces JARVIS 3 in /Applications (they share a name and identity). JARVIS-2-source.tar.gz is the exact source of that commit (the tag itself points at the JARVIS 3 commit that made this archive)."
+          # GitHub won't let automation tag the old commit (it carries old workflow files), so the
+          # release is tagged at this commit and carries JARVIS 2's source as a file instead
+          git push -f origin "$GITHUB_SHA:refs/tags/$TAG"
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --title "JARVIS $V2_VERSION (JARVIS 2, archived)" --notes "$NOTES" --latest=false
             gh release upload "$TAG" -R "$GITHUB_REPOSITORY" archive/* --clobber
