@@ -121,6 +121,8 @@ final class Settings {
     static func cityFromTimeZone() -> String {
         let id = TimeZone.current.identifier
         if id == "Asia/Calcutta" || id == "Asia/Kolkata" { return "Kolkata" }
+        // "Europe/London" → London; zones that aren't places ("GMT", "Etc/UTC") → London
+        guard id.contains("/"), !id.hasPrefix("Etc/") else { return "London" }
         return id.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? "London"
     }
 

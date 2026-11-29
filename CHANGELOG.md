@@ -7,6 +7,21 @@ Release numbers are MAJOR.MINOR from the `VERSION` file plus the number of commi
 (`scripts/version.sh`); the running version is at the top of the menu-bar menu. The 30 builds published
 between 14 and 23 November 2026 count as 1.0 to 1.30; everything below "2.0" is from that series.
 
+## 3.1: the look, rebuilt from scratch
+
+- HUD: a reactive core drawn every frame from the voice level, live captions, info panels (24-hour clock, weather, next event, timers) and system readouts (CPU, memory, power, network).
+- Themes:
+    - Dot Matrix: red LEDs that burn white-hot, white type, black glass.
+    - Stark: a reactor turbine with a white-hot heart, gold hexagon lattice, voice spectrum ring, orbiting particles and gold-bracketed panels.
+- Windows:
+    - Full HUD.
+    - Always-on-top mini panel that pops up when you say "Jarvis" and fades after.
+    - Timer and alert banners.
+    - A History window with search, kept on this Mac.
+- Talk shortcut: Option-Space talks, stops him mid-sentence, or ends a Gemini conversation.
+- Start-up sequence with a spoken greeting, and interface sounds. Each can be switched off in Settings › Look.
+- The older speech recogniser backs off when it keeps failing, and says when Dictation is off.
+
 ## 3.0 — rebuilt from scratch
 
 JARVIS 3 is a new, native Mac app written in Swift. None of the Python version remains.
