@@ -44,6 +44,9 @@ public struct WakeWord: Sendable {
 
     struct Word { let raw: String; let key: String }
 
+    /// How many words are in the text.
+    public static func wordCount(_ text: String) -> Int { words(text).count }
+
     static func words(_ text: String) -> [Word] {
         text.split(whereSeparator: { $0.isWhitespace }).compactMap { piece in
             let raw = String(piece)

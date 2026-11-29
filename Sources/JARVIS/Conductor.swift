@@ -39,11 +39,9 @@ final class Conductor {
     // what's being heard
     private var committed = ""
     private var phrase = ""
-    private var consumed = ""
     private var lastTextAt = Date()
     private var turnStarted = Date()
     private var listenDeadline: Date?
-    private var ignoreUntilNewPhrase = false
     private var tick: Timer?
     private var confirmWaiter: CheckedContinuation<Bool, Never>?
     private var resumeAfterConfirm: Phase = .idle
@@ -170,17 +168,15 @@ final class Conductor {
 
     // MARK: hearing
 
-    /// The current request's words: everything heard since it started, minus what was used already.
-    private var utterance: String {
-        var u = (committed + " " + phrase).trimmingCharacters(in: .whitespaces)
-        if !consumed.isEmpty, u.hasPrefix(consumed) { u = String(u.dropFirst(consumed.count)).trimmingCharacters(in: .whitespaces) }
-        return u
-    }
+    /// The current request's words: everything heard since it started.
+    private var utterance: String { (committed + " " + phrase).trimmingCharacters(in: .whitespaces) }
 
+    /// Start afresh: forget what was heard, and have the recogniser drop the phrase in progress
+    /// (its final version would otherwise arrive later and be acted on again).
     private func resetHearing() {
+        if !phrase.isEmpty { ears?.discardCurrentPhrase() }
         committed = ""
         phrase = ""
-        consumed = ""
     }
 
     private func heard(_ text: String, final: Bool) {
@@ -196,10 +192,6 @@ final class Conductor {
 
         switch phase {
         case .idle:
-            if ignoreUntilNewPhrase {
-                if final { ignoreUntilNewPhrase = false; resetHearing() }
-                return
-            }
             if let m = wake.find(in: u) {
                 woke(m)
             } else if final {
@@ -216,19 +208,18 @@ final class Conductor {
                 requestID += 1
                 resetHearing()
                 beginListening(followUp: true)
-            } else if WakeWord.words(u).count >= 4 {
+            } else if WakeWord.wordCount(u) >= 4 {
                 Log.info("state", "user talked over JARVIS: \"\(u)\"")
                 voice.stop()
                 requestID += 1
                 beginListening(followUp: true, keep: true)
             }
         case .thinking:
-            if Answer.isStop(u) && WakeWord.words(u).count <= 3 {
+            if Answer.isStop(u) && WakeWord.wordCount(u) <= 3 {
                 requestID += 1
                 voice.stop()
                 resetHearing()
                 phase = .idle
-                ignoreUntilNewPhrase = !final
             }
         case .confirming:
             let a = Answer.parse(u)
@@ -281,14 +272,12 @@ final class Conductor {
         if cmd.isEmpty {
             if let d = listenDeadline, now > d {
                 phase = .idle
-                ignoreUntilNewPhrase = !phrase.isEmpty
                 resetHearing()
             }
             return
         }
         if endOfTurn.isDone(text: cmd, silentFor: now.timeIntervalSince(lastTextAt), turnLength: now.timeIntervalSince(turnStarted)) {
-            consumed = (committed + " " + phrase).trimmingCharacters(in: .whitespaces)
-            ears?.reset()
+            resetHearing()
             submit(cmd)
         }
     }
@@ -379,7 +368,6 @@ final class Conductor {
         if afterSpeaking == .idle {
             afterSpeaking = .listening
             phase = .idle
-            ignoreUntilNewPhrase = true
             resetHearing()
         } else {
             beginListening(followUp: true)
@@ -408,7 +396,6 @@ final class Conductor {
         case .finished:
             audio.chime(up: false)
             phase = .idle
-            ignoreUntilNewPhrase = true
             resetHearing()
         case .failed(let f, let why), .unavailable(let f, let why):
             Log.warn("live", "Gemini unavailable (\(f)): \(why)")

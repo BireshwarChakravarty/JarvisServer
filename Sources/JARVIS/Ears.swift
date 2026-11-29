@@ -15,8 +15,9 @@ protocol Transcriber: AnyObject {
     var name: String { get }
     func start() async throws
     func feed(_ buffer: AVAudioPCMBuffer)
-    /// A request has been taken: start a fresh phrase (the old recogniser keeps one running text).
-    func reset()
+    /// The phrase being heard has been used (or is stale): drop the rest of it, including its final
+    /// version, so it can't be acted on twice.
+    func discardCurrentPhrase()
     func stop()
 }
 
@@ -46,6 +47,7 @@ final class ModernTranscriber: Transcriber {
     private var converter: AVAudioConverter?
     private let lock = NSLock()
     private var stopped = false
+    private var dropUntil: Date?
 
     func start() async throws {
         stopped = false
@@ -74,6 +76,10 @@ final class ModernTranscriber: Transcriber {
                 for try await r in t.results {
                     let text = String(r.text.characters)
                     let final = r.isFinal
+                    if let self, let d = self.dropping() {
+                        if Date() < d { if final { self.setDrop(nil) }; continue }
+                        self.setDrop(nil)
+                    }
                     DispatchQueue.main.async { self?.onText?(text, final) }
                 }
             } catch {
@@ -103,7 +109,9 @@ final class ModernTranscriber: Transcriber {
         cont.yield(AnalyzerInput(buffer: out))
     }
 
-    func reset() {}
+    func discardCurrentPhrase() { setDrop(Date().addingTimeInterval(3)) }
+    private func dropping() -> Date? { lock.lock(); defer { lock.unlock() }; return dropUntil }
+    private func setDrop(_ d: Date?) { lock.lock(); dropUntil = d; lock.unlock() }
 
     func stop() {
         stopped = true
@@ -131,6 +139,7 @@ final class LegacyTranscriber: NSObject, Transcriber {
     private var started = Date()
     private var running = false
     private var restarting = false
+    private var generation = 0
     private let lock = NSLock()
 
     static func authorize() async -> Bool {
@@ -162,9 +171,11 @@ final class LegacyTranscriber: NSObject, Transcriber {
         r.addsPunctuation = true
         r.contextualStrings = ["Jarvis", "Hey Jarvis"]
         r.taskHint = .dictation
-        lock.lock(); request = r; started = Date(); restarting = false; lock.unlock()
+        lock.lock(); request = r; started = Date(); restarting = false; generation += 1; let gen = generation; lock.unlock()
         task = recognizer.recognitionTask(with: r) { [weak self] result, error in
             guard let self else { return }
+            self.lock.lock(); let current = gen == self.generation; self.lock.unlock()
+            guard current else { return }           // a replaced request's late results
             if let result {
                 let text = result.bestTranscription.formattedString
                 let final = result.isFinal
@@ -200,7 +211,10 @@ final class LegacyTranscriber: NSObject, Transcriber {
         if old { DispatchQueue.main.async { [weak self] in self?.restart() } }
     }
 
-    func reset() { DispatchQueue.main.async { [weak self] in self?.restart() } }
+    func discardCurrentPhrase() {
+        lock.lock(); generation += 1; lock.unlock()      // ignore the old request from now on
+        DispatchQueue.main.async { [weak self] in self?.restart() }
+    }
 
     func stop() {
         running = false
