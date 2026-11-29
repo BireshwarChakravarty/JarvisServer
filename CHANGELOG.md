@@ -7,6 +7,17 @@ Release numbers are MAJOR.MINOR from the `VERSION` file plus the number of commi
 (`scripts/version.sh`); the running version is at the top of the menu-bar menu. The 30 builds published
 between 14 and 23 November 2026 count as 1.0 to 1.30; everything below "2.0" is from that series.
 
+## 3.2: messages and email, built from scratch
+
+- WhatsApp: reads the WhatsApp Mac app's own database (unread, by person or number, group senders). Sends to people by opening the chat with the text and pressing Return, then confirms in WhatsApp's own record that it went.
+- iMessage: unread only, every number and address a contact has, and group chat names.
+- Email, chosen in Settings › Messages:
+    - Gmail, through Google's API with your own desktop credentials (browser sign-in, keys in the Keychain): unread, search, read (marks it read), send, and replies in the same thread.
+    - Mailspring: reads its database. To send, opens a ready draft and presses Send, then checks it went.
+- Every send is read back and needs your yes.
+- Verified against stand-in iMessage, WhatsApp and Mailspring databases with the real layouts, and a stand-in Gmail server that checks every request.
+- JARVIS 2 (2.0.39) is archived as its own release, jarvis-v2-final: the app, a DMG, its exact source and an installer.
+
 ## 3.1: the look, rebuilt from scratch
 
 - HUD: a reactive core drawn every frame from the voice level, live captions, info panels (24-hour clock, weather, next event, timers) and system readouts (CPU, memory, power, network).
