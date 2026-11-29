@@ -1,0 +1,234 @@
+import XCTest
+@testable import JarvisCore
+
+final class JSONTests: XCTestCase {
+    func testRoundTripKeepsTypes() {
+        let j = JSON.parse(#"{"a":true,"b":1,"c":1.5,"d":"x","e":[false,null],"f":{"g":0}}"#)!
+        XCTAssertEqual(j["a"], .bool(true))
+        XCTAssertEqual(j["b"], .number(1))
+        XCTAssertEqual(j["c"]?.double, 1.5)
+        XCTAssertEqual(j["e"]?[0], .bool(false))
+        XCTAssertEqual(j["e"]?[1], .null)
+        XCTAssertEqual(j["f"]?["g"], .number(0))
+        XCTAssertEqual(JSON.parse(j.text), j)
+    }
+}
+
+final class WakeWordTests: XCTestCase {
+    let w = WakeWord()
+
+    func testFindsNameAndCommand() {
+        XCTAssertEqual(w.find(in: "Hey Jarvis, what's the time?")?.command, "what's the time?")
+        XCTAssertEqual(w.find(in: "jarvis")?.command, "")
+        XCTAssertEqual(w.find(in: "OK Jervis play some music")?.command, "play some music")
+        XCTAssertNil(w.find(in: "the service was nervous"))
+        XCTAssertTrue(w.isBareCall("Jarvis?"))
+        XCTAssertFalse(w.isBareCall("Jarvis open Safari"))
+    }
+
+    func testEndOfTurnWaitsLongerWhenUnfinished() {
+        let e = EndOfTurn()
+        XCTAssertGreaterThan(e.gap(after: "set a timer for"), e.gap(after: "set a timer for ten minutes"))
+        XCTAssertFalse(e.isDone(text: "remind me to call", silentFor: 1.2, turnLength: 3))
+        XCTAssertTrue(e.isDone(text: "what's the weather", silentFor: 1.2, turnLength: 3))
+    }
+
+    func testAnswers() {
+        XCTAssertEqual(Answer.parse("Yes, go ahead"), .yes)
+        XCTAssertEqual(Answer.parse("no, don't"), .no)
+        XCTAssertEqual(Answer.parse("send it"), .yes)
+        XCTAssertEqual(Answer.parse("hmm what"), .unclear)
+        XCTAssertTrue(Answer.isStop("stop"))
+        XCTAssertTrue(Answer.isStop("Jarvis"))
+        XCTAssertFalse(Answer.isStop("I was telling her about the bus stop near the old market yesterday"))
+        XCTAssertTrue(Answer.isGoodbye("thanks, that's all"))
+        XCTAssertFalse(Answer.isGoodbye("tell me all about the byelaws"))
+    }
+}
+
+final class SpeechTextTests: XCTestCase {
+    func testCleansMarkdown() {
+        let t = SpeechText.clean("## Result\n- **Bold** item\n- see [docs](https://x.y)\n```\ncode\n```")
+        XCTAssertFalse(t.contains("#")); XCTAssertFalse(t.contains("*")); XCTAssertFalse(t.contains("https"))
+        XCTAssertTrue(t.contains("Bold item")); XCTAssertTrue(t.contains("docs"))
+    }
+
+    func testChunkerSpeaksSentencesAsTheyArrive() {
+        var c = SentenceChunker()
+        var out: [String] = []
+        for piece in ["Certainly, sir. ", "The meeting is at 3.30 with Dr. Rao", " and it should run for an hour or so. ", "Shall I"] {
+            out += c.add(piece)
+        }
+        if let rest = c.finish() { out.append(rest) }
+        XCTAssertEqual(out.first, "Certainly, sir.")
+        XCTAssertEqual(out.last, "Shall I")
+        XCTAssertTrue(out.joined(separator: " ").contains("3.30 with Dr. Rao"))
+        XCTAssertEqual(out.count, 3)
+    }
+}
+
+final class ToolTests: XCTestCase {
+    func testRiskyToolsNeedConfirmationForVoiceButNotBrain() {
+        let send = Tools.named("messages_send")!
+        XCTAssertEqual(send.parameters["required"]?.array?.contains(.string("confirmed")), true)
+        XCTAssertNil(send.mcp["inputSchema"]?["properties"]?["confirmed"])
+        XCTAssertEqual(send.gemini["parameters"]?["type"], .string("OBJECT"))
+        XCTAssertEqual(send.gemini["parameters"]?["properties"]?["to"]?["type"], .string("STRING"))
+    }
+
+    func testAudiences() {
+        XCTAssertTrue(Tools.forVoice.contains { $0.name == "ask_brain" })
+        XCTAssertFalse(Tools.forBrain.contains { $0.name == "ask_brain" })
+        XCTAssertTrue(Tools.forBrain.contains { $0.name == "approve" })
+        XCTAssertEqual(Tools.named("ask_brain")?.gemini["behavior"], .string("NON_BLOCKING"))
+        XCTAssertNil(Tools.named("get_time")?.gemini["parameters"])
+        XCTAssertEqual(Set(Tools.all.map(\.name)).count, Tools.all.count)
+    }
+}
+
+final class MCPTests: XCTestCase {
+    func testHandshakeListAndCall() async {
+        let s = MCPServer(version: "3.0", tools: Tools.forBrain.map(\.mcp)) { name, args in
+            ("called \(name) with \(args["fact"]?.string ?? "")", false)
+        }
+        let initReply = await s.handle(line: #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}"#)
+        XCTAssertEqual(JSON.parse(initReply!)?["result"]?["protocolVersion"], .string("2025-06-18"))
+        let none = await s.handle(line: #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+        XCTAssertNil(none)
+        let list = await s.handle(line: #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
+        XCTAssertGreaterThan(JSON.parse(list!)?["result"]?["tools"]?.array?.count ?? 0, 10)
+        let call = await s.handle(line: #"{"jsonrpc":"2.0","id":"x","method":"tools/call","params":{"name":"remember","arguments":{"fact":"likes tea"}}}"#)
+        let r = JSON.parse(call!)!
+        XCTAssertEqual(r["id"], .string("x"))
+        XCTAssertEqual(r["result"]?["content"]?[0]?["text"], .string("called remember with likes tea"))
+        XCTAssertEqual(r["result"]?["isError"], .bool(false))
+        let unknown = await s.handle(line: #"{"jsonrpc":"2.0","id":3,"method":"nope"}"#)
+        XCTAssertEqual(JSON.parse(unknown!)?["error"]?["code"], .number(-32601))
+    }
+}
+
+final class LiveTests: XCTestCase {
+    func testSetupForNewestModel() {
+        let c = Live.Config(model: "gemini-3.8-live", voice: "Charon", instructions: "Be JARVIS", tools: Tools.forVoice)
+        let s = Live.setup(c)["setup"]!
+        XCTAssertEqual(s["model"], .string("models/gemini-3.8-live"))
+        XCTAssertEqual(s["generationConfig"]?["speechConfig"]?["voiceConfig"]?["prebuiltVoiceConfig"]?["voiceName"], .string("Charon"))
+        XCTAssertNil(s["generationConfig"]?["thinkingConfig"])
+        XCTAssertNil(s["proactivity"]); XCTAssertNil(s["enableAffectiveDialog"])
+        let decl = s["tools"]?[0]?["functionDeclarations"]?.array?.first { $0["name"] == .string("ask_brain") }
+        XCTAssertEqual(decl?["behavior"], .string("NON_BLOCKING"))
+    }
+
+    func testOlderModelHasNoBackgroundTools() {
+        let c = Live.Config(model: "gemini-3.1-flash-live-preview", voice: "Orus", instructions: "x", tools: Tools.forVoice, resumeHandle: "h1")
+        let s = Live.setup(c)["setup"]!
+        let decls = s["tools"]?[0]?["functionDeclarations"]?.array ?? []
+        XCTAssertFalse(decls.contains { $0["behavior"] != nil })
+        XCTAssertEqual(s["sessionResumption"]?["handle"], .string("h1"))
+    }
+
+    func testParsesServerMessages() {
+        let audio = Data([1, 2, 3, 4]).base64EncodedString()
+        let msg = #"{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"\#(audio)"}},{"text":"hi"}]},"outputTranscription":{"text":"Good evening"},"turnComplete":true}}"#
+        XCTAssertEqual(Live.events(from: Data(msg.utf8)), [.audio(Data([1, 2, 3, 4]), rate: 24000), .text("hi"), .outputTranscript("Good evening"), .turnComplete])
+        let call = #"{"toolCall":{"functionCalls":[{"id":"fc1","name":"get_time","args":{}}]}}"#
+        XCTAssertEqual(Live.events(from: Data(call.utf8)), [.toolCall([.init(id: "fc1", name: "get_time", args: [:])])])
+        XCTAssertEqual(Live.events(from: Data(#"{"goAway":{"timeLeft":"10s"}}"#.utf8)), [.goAway(secondsLeft: 10)])
+        XCTAssertEqual(Live.events(from: Data(#"{"sessionResumptionUpdate":{"newHandle":"abc","resumable":true}}"#.utf8)), [.resumeHandle("abc")])
+        XCTAssertEqual(Live.events(from: Data(#"{"setupComplete":{}}"#.utf8)), [.setupComplete])
+        XCTAssertEqual(Live.events(from: Data(#"{"serverContent":{"interrupted":true}}"#.utf8)), [.interrupted])
+    }
+
+    func testToolResponseShape() {
+        let r = Live.toolResponse(id: "fc1", name: "ask_brain", result: "done", scheduling: .whenIdle)
+        let f = r["toolResponse"]?["functionResponses"]?[0]
+        XCTAssertEqual(f?["response"]?["scheduling"], .string("WHEN_IDLE"))
+        XCTAssertEqual(f?["response"]?["result"], .string("done"))
+        XCTAssertEqual(Live.audio(Data([0, 1]))["realtimeInput"]?["audio"]?["mimeType"], .string("audio/pcm;rate=16000"))
+    }
+
+    func testClassifiesFailures() {
+        XCTAssertEqual(Live.classify(code: 1008, reason: "API key not valid. Please pass a valid API key."), .badKey)
+        XCTAssertEqual(Live.classify(code: 1011, reason: "You exceeded your current quota"), .quota)
+        XCTAssertEqual(Live.classify(code: 1007, reason: "Invalid JSON payload received. Unknown name \"foo\""), .setup)
+        XCTAssertEqual(Live.classify(code: 1008, reason: "models/x is not found for API version v1beta"), .model)
+        XCTAssertEqual(Live.classify(code: 1006, reason: ""), .network)
+    }
+}
+
+final class ClaudeTests: XCTestCase {
+    func testParsesStream() {
+        XCTAssertEqual(Claude.parse(line: #"{"type":"system","subtype":"init","session_id":"s1","mcp_servers":[{"name":"jarvis","status":"connected"}]}"#),
+                       .started(sessionID: "s1", mcpConnected: true))
+        XCTAssertEqual(Claude.parse(line: #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}},"parent_tool_use_id":null}"#),
+                       .textDelta("Hel"))
+        XCTAssertEqual(Claude.parse(line: #"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"WebSearch","input":{"query":"cricket score"}}]},"parent_tool_use_id":null}"#),
+                       .toolUse(name: "WebSearch", summary: "Searching the web for cricket score"))
+        XCTAssertEqual(Claude.parse(line: #"{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"s1"}"#),
+                       .result(text: "Done.", isError: false, sessionID: "s1"))
+        XCTAssertEqual(Claude.parse(line: #"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["boom"],"session_id":"s1"}"#),
+                       .result(text: "boom", isError: true, sessionID: "s1"))
+        XCTAssertNil(Claude.parse(line: "not json"))
+    }
+
+    func testArgumentsAndMessages() {
+        let a = Claude.arguments(model: "sonnet", mcpConfig: "{}", systemPrompt: "Be JARVIS", resume: "s1")
+        XCTAssertTrue(a.contains("--permission-prompt-tool"))
+        XCTAssertEqual(a[a.firstIndex(of: "--resume")! + 1], "s1")
+        let m = JSON.parse(Claude.userMessage("hi"))!
+        XCTAssertEqual(m["message"]?["content"]?[0]?["text"], .string("hi"))
+        XCTAssertEqual(JSON.parse(Claude.permission(allow: true, input: ["command": "ls"]))?["behavior"], .string("allow"))
+        XCTAssertEqual(JSON.parse(Claude.permission(allow: false, input: [:]))?["behavior"], .string("deny"))
+    }
+}
+
+final class MemoryTests: XCTestCase {
+    func testRememberRecallForget() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("jarvis-mem-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let m = Memory(url: url)
+        m.remember("The user's wife is called Priya")
+        m.remember("Prefers tea over coffee in the evening")
+        XCTAssertEqual(m.recall("Priya").count, 1)
+        XCTAssertEqual(Memory(url: url).facts.count, 2)          // saved to disk
+        m.remember("Prefers tea over coffee in the evenings")      // near-duplicate replaces
+        XCTAssertEqual(m.facts.count, 2)
+        XCTAssertEqual(m.forget("tea coffee"), 1)
+        XCTAssertTrue(m.briefing().contains("Priya"))
+    }
+}
+
+final class InfoTests: XCTestCase {
+    func testWeatherReport() {
+        let geo = #"{"results":[{"name":"Kolkata","country":"India","latitude":22.57,"longitude":88.36}]}"#
+        let p = Weather.place(from: Data(geo.utf8))!
+        XCTAssertEqual(p.name, "Kolkata, India")
+        let fc = #"{"current":{"temperature_2m":29.4,"apparent_temperature":33.1,"relative_humidity_2m":70,"weather_code":2,"wind_speed_10m":8},"daily":{"time":["2026-11-29","2026-11-30"],"weather_code":[2,61],"temperature_2m_max":[30,28],"temperature_2m_min":[20,19],"precipitation_probability_max":[10,80]}}"#
+        let now = Weather.report(from: Data(fc.utf8), place: p.name, when: "now")!
+        XCTAssertTrue(now.contains("partly cloudy")); XCTAssertTrue(now.contains("29°C")); XCTAssertTrue(now.contains("feels like 33"))
+        XCTAssertTrue(Weather.report(from: Data(fc.utf8), place: p.name, when: "tomorrow")!.contains("light rain"))
+        XCTAssertTrue(Weather.report(from: Data(fc.utf8), place: p.name, when: "week")!.contains("Monday"))
+    }
+
+    func testNewsHeadlines() {
+        let xml = "<rss><channel><title>Top</title><item><title><![CDATA[India win the series &amp; more - BBC]]></title></item><item><title>Second story</title></item></channel></rss>"
+        XCTAssertEqual(News.headlines(from: xml, count: 5), ["India win the series & more - BBC", "Second story"])
+    }
+}
+
+final class QuickIntentTests: XCTestCase {
+    func testQuickOnes() {
+        XCTAssertEqual(QuickIntent.parse("What's the time?"), .time)
+        XCTAssertEqual(QuickIntent.parse("set a timer for 10 minutes"), .timer(seconds: 600, label: nil))
+        XCTAssertEqual(QuickIntent.parse("start a five minute timer for pasta"), .timer(seconds: 300, label: "pasta"))
+        XCTAssertEqual(QuickIntent.parse("timer for an hour and a half"), .timer(seconds: 5400, label: nil))
+        XCTAssertEqual(QuickIntent.parse("set a timer for twenty five minutes"), .timer(seconds: 1500, label: nil))
+        XCTAssertEqual(QuickIntent.parse("timer 90 seconds"), .timer(seconds: 90, label: nil))
+        XCTAssertEqual(QuickIntent.parse("cancel the timer"), .cancelTimers)
+        XCTAssertEqual(QuickIntent.parse("Pause the music."), .music("pause"))
+        XCTAssertEqual(QuickIntent.parse("set volume to 40"), .volumeLevel(40))
+        XCTAssertNil(QuickIntent.parse("what time is my meeting with Ravi tomorrow and can you move it"))
+        XCTAssertNil(QuickIntent.parse("how long is left on the timer"))
+        XCTAssertNil(QuickIntent.parse("play something relaxing by Norah Jones"))
+    }
+}

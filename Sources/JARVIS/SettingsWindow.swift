@@ -1,0 +1,308 @@
+import AppKit
+import AVFoundation
+import Contacts
+import EventKit
+import JarvisCore
+import ServiceManagement
+import SwiftUI
+
+/// The settings window: voice, Gemini key, brain, permissions. Dark, like the rest of JARVIS.
+final class SettingsWindow {
+    private var window: NSWindow?
+    private let conductor: Conductor
+
+    init(conductor: Conductor) { self.conductor = conductor }
+
+    func show() {
+        if window == nil {
+            let host = NSHostingController(rootView: SettingsView(conductor: conductor))
+            let w = NSWindow(contentViewController: host)
+            w.title = "JARVIS Settings"
+            w.styleMask = [.titled, .closable, .miniaturizable]
+            w.setContentSize(NSSize(width: 560, height: 640))
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.isReleasedWhenClosed = false
+            w.center()
+            window = w
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+final class SettingsModel: ObservableObject {
+    @Published var key = ""
+    @Published var hasKey = Settings.shared.geminiKey != nil
+    @Published var voice = Settings.shared.voice { didSet { Settings.shared.voice = voice } }
+    @Published var accent = Settings.shared.accent { didSet { Settings.shared.accent = accent } }
+    @Published var mode = Settings.shared.voiceMode { didSet { Settings.shared.voiceMode = mode } }
+    @Published var city = Settings.shared.homeCity { didSet { Settings.shared.homeCity = city } }
+    @Published var name = Settings.shared.userName { didSet { Settings.shared.userName = name } }
+    @Published var address = Settings.shared.address { didSet { Settings.shared.address = address } }
+    @Published var localVoice = Settings.shared.localVoiceID { didSet { Settings.shared.localVoiceID = localVoice } }
+    @Published var brainModel = Settings.shared.brainModel { didSet { Settings.shared.brainModel = brainModel } }
+    @Published var geminiStatus = ""
+    @Published var brainStatus = ""
+    @Published var testing = false
+    @Published var loginItem = SMAppService.mainApp.status == .enabled
+    @Published var perms: [String: Bool] = [:]
+
+    func refreshPermissions() {
+        perms = [
+            "Microphone": AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+            "Calendars": EKEventStore.authorizationStatus(for: .event) == .fullAccess,
+            "Reminders": EKEventStore.authorizationStatus(for: .reminder) == .fullAccess,
+            "Contacts": CNContactStore.authorizationStatus(for: .contacts) == .authorized,
+            "Full Disk Access": FileManager.default.isReadableFile(atPath: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages/chat.db").path),
+        ]
+    }
+}
+
+struct SettingsView: View {
+    let conductor: Conductor
+    @StateObject private var m = SettingsModel()
+
+    var body: some View {
+        TabView {
+            voiceTab.tabItem { Label("Voice", systemImage: "waveform") }
+            brainTab.tabItem { Label("Brain", systemImage: "brain") }
+            permissionsTab.tabItem { Label("Permissions", systemImage: "lock.shield") }
+            generalTab.tabItem { Label("General", systemImage: "gearshape") }
+        }
+        .padding(12)
+        .frame(minWidth: 540, minHeight: 600)
+        .preferredColorScheme(.dark)
+        .onAppear { m.refreshPermissions() }
+    }
+
+    // MARK: voice
+
+    private var voiceTab: some View {
+        Form {
+            Section("How JARVIS talks") {
+                Picker("Voice", selection: $m.mode) {
+                    Text("Natural (Gemini Live)").tag("gemini")
+                    Text("On-device").tag("local")
+                }
+                .pickerStyle(.segmented)
+                Text(m.mode == "gemini"
+                     ? "A natural, human voice from Google's Gemini Live, with your Claude brain for anything deeper. Needs a free Gemini key and the internet. If it's unavailable, JARVIS uses his on-device voice."
+                     : "Everything on this Mac: Apple's speech recognition, Apple's best installed voice, and your Claude brain.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Section("Gemini key") {
+                if m.hasKey {
+                    HStack {
+                        Label("Key saved in your Keychain", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                        Spacer()
+                        Button("Remove") { Settings.shared.setGeminiKey(nil); m.hasKey = false; m.geminiStatus = "" }
+                    }
+                } else {
+                    SecureField("Paste your Gemini API key", text: $m.key)
+                    HStack {
+                        Button("Save Key") {
+                            Settings.shared.setGeminiKey(m.key)
+                            m.key = ""
+                            m.hasKey = Settings.shared.geminiKey != nil
+                        }.disabled(m.key.trimmingCharacters(in: .whitespaces).count < 20)
+                        Spacer()
+                        Link("Get a free key", destination: URL(string: "https://aistudio.google.com/apikey")!)
+                    }
+                }
+                Picker("Gemini voice", selection: $m.voice) {
+                    ForEach(Live.voices, id: \.self) { Text($0).tag($0) }
+                }
+                Picker("Accent", selection: $m.accent) {
+                    ForEach(["British", "Irish", "Scottish", "American", "Indian English"], id: \.self) { Text($0).tag($0) }
+                }
+                HStack {
+                    Button(m.testing ? "Testing…" : "Test Gemini voice") { testGemini() }.disabled(!m.hasKey || m.testing)
+                    Text(m.geminiStatus).font(.callout).foregroundStyle(.secondary).lineLimit(3)
+                }
+                Text("On Google's free tier, conversations may be used to improve Google's products.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("On-device voice") {
+                Picker("Voice", selection: $m.localVoice) {
+                    Text("Best available").tag("")
+                    ForEach(LocalVoice.englishVoices(), id: \.identifier) { v in
+                        Text("\(v.name) (\(v.language)\(v.quality == .premium ? ", premium" : v.quality == .enhanced ? ", enhanced" : ""))").tag(v.identifier)
+                    }
+                }
+                HStack {
+                    Button("Hear it") { conductor.voice.speak("Good evening, \(Settings.shared.address). All systems are ready.") }
+                    Spacer()
+                    Text("Better voices: System Settings › Accessibility › Spoken Content › System Voice › Manage Voices.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func testGemini() {
+        guard let key = Settings.shared.geminiKey else { return }
+        m.testing = true
+        m.geminiStatus = "Connecting…"
+        Task {
+            let result = await GeminiTest.speak(key: key, audio: conductor.audio, line: "Good evening, \(Settings.shared.address). JARVIS at your service.")
+            await MainActor.run { m.geminiStatus = result; m.testing = false }
+        }
+    }
+
+    // MARK: brain
+
+    private var brainTab: some View {
+        Form {
+            Section("Claude Code") {
+                Text("JARVIS thinks with Claude Code on this Mac, using your own Claude sign-in. Install it once in Terminal, then sign in:")
+                    .font(.callout)
+                Text("curl -fsSL https://claude.ai/install.sh | bash").font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                Text("Then run  claude  once and follow the sign-in.").font(.callout).foregroundStyle(.secondary)
+                HStack {
+                    Button("Check") { checkBrain() }
+                    Button("Ask a test question") { askBrain() }
+                    Text(m.brainStatus).font(.callout).foregroundStyle(.secondary).lineLimit(3)
+                }
+                TextField("Model (blank for Claude Code's default)", text: $m.brainModel)
+                Button("Start a fresh conversation") { conductor.brain.forgetConversation() }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { checkBrain() }
+    }
+
+    private func checkBrain() {
+        let b = conductor.brain
+        DispatchQueue.global().async {
+            let path = b.locate()
+            let v = b.version()
+            DispatchQueue.main.async {
+                if let path { m.brainStatus = v.map { "Found \($0) at \(path)" } ?? "Found at \(path), but it didn't answer." }
+                else { m.brainStatus = "Claude Code isn't installed yet." }
+            }
+        }
+    }
+
+    private func askBrain() {
+        m.brainStatus = "Asking…"
+        conductor.brain.ask("Say hello in one short sentence.") { answer, isError in
+            m.brainStatus = (isError ? "Problem: " : "Answer: ") + answer
+        }
+    }
+
+    // MARK: permissions
+
+    private var permissionsTab: some View {
+        Form {
+            Section("What JARVIS may use") {
+                permissionRow("Microphone", "To hear you.", "Privacy_Microphone") {
+                    AudioEngine.requestMic { _ in m.refreshPermissions() }
+                }
+                permissionRow("Calendars", "To read and add events.", "Privacy_Calendars") {
+                    Task { try? await conductor.tools.calendarAccess(); await MainActor.run { m.refreshPermissions() } }
+                }
+                permissionRow("Reminders", "To read and add reminders.", "Privacy_Reminders") {
+                    Task { try? await conductor.tools.remindersAccess(); await MainActor.run { m.refreshPermissions() } }
+                }
+                permissionRow("Contacts", "To find who to message.", "Privacy_Contacts") {
+                    Task { _ = await conductor.tools.contactsAccess(); await MainActor.run { m.refreshPermissions() } }
+                }
+                permissionRow("Full Disk Access", "Only to read your recent messages.", "Privacy_AllFiles", request: nil)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Automation").font(.headline)
+                    Text("macOS asks the first time JARVIS controls Music, Messages or System Events. If you said no, turn JARVIS on under Automation.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Button("Open Automation settings") { openPrivacy("Privacy_Automation") }
+                }
+                Button("Refresh") { m.refreshPermissions() }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func permissionRow(_ name: String, _ why: String, _ pane: String, request: (() -> Void)?) -> some View {
+        HStack {
+            Image(systemName: m.perms[name] == true ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(m.perms[name] == true ? .green : .secondary)
+            VStack(alignment: .leading) {
+                Text(name)
+                Text(why).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if m.perms[name] != true {
+                if let request { Button("Allow") { request() } }
+                Button("Open Settings") { openPrivacy(pane) }
+            }
+        }
+    }
+
+    private func openPrivacy(_ pane: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(url) }
+    }
+
+    // MARK: general
+
+    private var generalTab: some View {
+        Form {
+            Section("You") {
+                TextField("Your name (optional)", text: $m.name)
+                TextField("How JARVIS addresses you", text: $m.address)
+                TextField("Home city (for the weather)", text: $m.city)
+            }
+            Section("JARVIS") {
+                Toggle("Open JARVIS when you log in", isOn: Binding(get: { m.loginItem }, set: { on in
+                    do {
+                        if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                    } catch { Log.warn("app", "login item: \(error.localizedDescription)") }
+                    m.loginItem = SMAppService.mainApp.status == .enabled
+                }))
+                LabeledContent("Version", value: "\(AppInfo.version) (\(AppInfo.build))")
+                Button("Show the log") { NSWorkspace.shared.open(Log.file) }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// The Settings "Test" button: Gemini says one line in the chosen voice.
+enum GeminiTest {
+    static func speak(key: String, audio: AudioEngine, line: String) async -> String {
+        var bytes = 0
+        var done = false
+        var lastError = ""
+        var tried: [String] = []
+        for model in [LiveConversation.preferredModel] + Live.models where !done && !tried.contains(model) {
+            tried.append(model)
+            let s = GeminiSocket()
+            s.onEvent = { e in
+                switch e {
+                case .audio(let d, let rate): bytes += d.count; audio.play(pcm16: d, rate: rate)
+                case .turnComplete: done = true
+                default: break
+                }
+            }
+            let cfg = Live.Config(model: model, voice: Settings.shared.voice,
+                                  instructions: "You are JARVIS. Speak with a refined \(Settings.shared.accent) accent. Say exactly what you're asked to say, nothing else.",
+                                  tools: [])
+            do {
+                try await s.connect(key: key, config: cfg)
+                s.send(Live.text("Say exactly this: \(line)"))
+                for _ in 0..<150 where !done { try? await Task.sleep(nanoseconds: 100_000_000) }
+                s.close()
+                if bytes > 0 {
+                    LiveConversation.preferredModel = model
+                    return "Working: \(model), voice \(Settings.shared.voice)."
+                }
+                lastError = "Connected to \(model) but no voice came back."
+            } catch let f as GeminiSocket.Failure {
+                lastError = Live.explain(f.kind) + " (\(f.description.prefix(120)))"
+                if f.kind != .model && f.kind != .setup { break }
+            } catch {
+                lastError = error.localizedDescription
+                break
+            }
+        }
+        return lastError
+    }
+}

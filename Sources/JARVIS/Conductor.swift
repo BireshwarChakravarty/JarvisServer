@@ -1,0 +1,541 @@
+import AVFoundation
+import Foundation
+import JarvisCore
+
+/// Runs JARVIS: listens for his name, holds the conversation (Gemini Live when it can, otherwise
+/// on-device speech plus the Claude brain), and keeps everyone else informed.
+final class Conductor {
+    enum Phase: String {
+        case starting = "Starting"
+        case idle = "Listening for “Jarvis”"
+        case listening = "Listening"
+        case thinking = "Thinking"
+        case speaking = "Speaking"
+        case live = "In conversation"
+        case confirming = "Waiting for your answer"
+        case paused = "Not listening"
+        case unavailable = "Can't hear (microphone off)"
+    }
+
+    let audio = AudioEngine()
+    let memory = Memory(url: AppInfo.support.appendingPathComponent("memory.json"))
+    let timers = Timers()
+    let brain = Brain()
+    lazy var tools = ToolKit(memory: memory, timers: timers)
+    lazy var voice = LocalVoice(audio: audio)
+    private var ears: Transcriber?
+    private var toolServer: ToolServer?
+    private(set) var live: LiveConversation?
+    private let wake = WakeWord()
+    private let endOfTurn = EndOfTurn()
+
+    private(set) var phase: Phase = .starting { didSet { if phase != oldValue { Log.info("state", phase.rawValue); changed() } } }
+    private(set) var lastHeard = ""
+    private(set) var lastSaid = ""
+    private(set) var problem: String?
+    /// The UI listens here (main queue).
+    var onChange: (() -> Void)?
+
+    // what's being heard
+    private var committed = ""
+    private var phrase = ""
+    private var consumed = ""
+    private var lastTextAt = Date()
+    private var turnStarted = Date()
+    private var listenDeadline: Date?
+    private var ignoreUntilNewPhrase = false
+    private var tick: Timer?
+    private var confirmWaiter: CheckedContinuation<Bool, Never>?
+    private var resumeAfterConfirm: Phase = .idle
+    private var liveBlockedUntil = Date.distantPast
+    private var requestID = 0
+
+    // the last few seconds of microphone audio, so a Gemini conversation hears the whole request
+    private let ringLock = NSLock()
+    private var ring = Data()
+    private let ringBytes = 16000 * 2 * 3
+
+    // MARK: start
+
+    func start() {
+        brain.instructions = { [weak self] in self?.brainInstructions() ?? "" }
+        tools.confirm = { [weak self] q in await self?.confirm(q) ?? false }
+        timers.onFire = { [weak self] text in self?.announce(text) }
+        voice.onFinished = { [weak self] in self?.finishedSpeaking() }
+        audio.onPlaybackIdle = { [weak self] in self?.voice.checkFinished() }
+
+        let server = ToolServer { [weak self] name, args in
+            guard let self else { return ("JARVIS is shutting down.", true) }
+            if name == "approve" { return await self.approve(args) }
+            return await self.tools.run(name, args, caller: .brain)
+        }
+        do { try server.start(); toolServer = server } catch { Log.error("bridge", "tool bridge failed: \(error.localizedDescription)") }
+        brain.start()
+
+        AudioEngine.requestMic { [weak self] granted in
+            guard let self else { return }
+            if !granted {
+                self.problem = "JARVIS needs the microphone. Allow it in System Settings › Privacy & Security › Microphone."
+                self.phase = .unavailable
+                return
+            }
+            self.startListening()
+        }
+        tick = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in self?.onTick() }
+    }
+
+    private func startListening() {
+        do {
+            audio.onMic = { [weak self] b in self?.mic(b) }
+            try audio.start()
+        } catch {
+            problem = "The microphone couldn't start: \(error.localizedDescription)"
+            phase = .unavailable
+            Log.error("audio", problem!)
+            return
+        }
+        guard Settings.shared.listening else { phase = .paused; return }
+        startEars()
+    }
+
+    private func startEars() {
+        let e = Ears.make()
+        e.onText = { [weak self] text, final in self?.heard(text, final: final) }
+        e.onFailure = { [weak self] msg in
+            guard let self else { return }
+            Log.warn("ears", "restarting after: \(msg)")
+            self.ears?.stop()
+            self.ears = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if Settings.shared.listening { self.startEars() } }
+        }
+        ears = e
+        Task {
+            do {
+                try await e.start()
+                await MainActor.run {
+                    self.problem = nil
+                    if self.phase == .starting || self.phase == .paused || self.phase == .unavailable { self.phase = .idle }
+                }
+            } catch {
+                await MainActor.run {
+                    self.problem = error.localizedDescription
+                    Log.error("ears", "couldn't start listening: \(error.localizedDescription)")
+                    self.ears = nil
+                    self.phase = .unavailable
+                }
+            }
+        }
+    }
+
+    func setListening(_ on: Bool) {
+        Settings.shared.listening = on
+        if on {
+            if !audio.running { startListening() } else if ears == nil { startEars() }
+        } else {
+            live?.finish(.finished)
+            ears?.stop(); ears = nil
+            voice.stop()
+            phase = .paused
+        }
+    }
+
+    private func changed() { DispatchQueue.main.async { self.onChange?() } }
+
+    // MARK: microphone
+
+    private func mic(_ buffer: AVAudioPCMBuffer) {
+        let pcm = Conductor.int16(buffer)
+        ringLock.lock()
+        ring.append(pcm)
+        if ring.count > ringBytes { ring.removeFirst(ring.count - ringBytes) }
+        let conversation = live
+        ringLock.unlock()
+        if let conversation {
+            conversation.feed(pcm)
+            if conversation.ready { return }        // Gemini is listening; the recogniser can rest
+        }
+        ears?.feed(buffer)
+    }
+
+    static func int16(_ b: AVAudioPCMBuffer) -> Data {
+        guard let p = b.floatChannelData?[0] else { return Data() }
+        let n = Int(b.frameLength)
+        var out = Data(count: n * 2)
+        out.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
+            let dst = raw.bindMemory(to: Int16.self)
+            for i in 0..<n { dst[i] = Int16(max(-1, min(1, p[i])) * 32767).littleEndian }
+        }
+        return out
+    }
+
+    // MARK: hearing
+
+    /// The current request's words: everything heard since it started, minus what was used already.
+    private var utterance: String {
+        var u = (committed + " " + phrase).trimmingCharacters(in: .whitespaces)
+        if !consumed.isEmpty, u.hasPrefix(consumed) { u = String(u.dropFirst(consumed.count)).trimmingCharacters(in: .whitespaces) }
+        return u
+    }
+
+    private func resetHearing() {
+        committed = ""
+        phrase = ""
+        consumed = ""
+    }
+
+    private func heard(_ text: String, final: Bool) {
+        if final {
+            committed = (committed + " " + text).trimmingCharacters(in: .whitespaces)
+            phrase = ""
+        } else {
+            phrase = text
+        }
+        if committed.count > 2000 { committed = String(committed.suffix(600)) }
+        let u = utterance
+        guard !u.isEmpty else { return }
+
+        switch phase {
+        case .idle:
+            if ignoreUntilNewPhrase {
+                if final { ignoreUntilNewPhrase = false; resetHearing() }
+                return
+            }
+            if let m = wake.find(in: u) {
+                woke(m)
+            } else if final {
+                resetHearing()
+            }
+        case .listening:
+            lastTextAt = Date()
+        case .speaking:
+            // talking over him: "stop" ends it; anything longer is a new request
+            guard audio.echoCancelling else { return }
+            if Answer.isStop(u) {
+                Log.info("state", "stopped by the user (\"\(u)\")")
+                voice.stop()
+                requestID += 1
+                resetHearing()
+                beginListening(followUp: true)
+            } else if WakeWord.words(u).count >= 4 {
+                Log.info("state", "user talked over JARVIS: \"\(u)\"")
+                voice.stop()
+                requestID += 1
+                beginListening(followUp: true, keep: true)
+            }
+        case .thinking:
+            if Answer.isStop(u) && WakeWord.words(u).count <= 3 {
+                requestID += 1
+                voice.stop()
+                resetHearing()
+                phase = .idle
+                ignoreUntilNewPhrase = !final
+            }
+        case .confirming:
+            let a = Answer.parse(u)
+            if a != .unclear {
+                let w = confirmWaiter
+                confirmWaiter = nil
+                resetHearing()
+                phase = resumeAfterConfirm
+                w?.resume(returning: a == .yes)
+            }
+        default:
+            break
+        }
+    }
+
+    private func woke(_ m: WakeWord.Match) {
+        Log.info("ears", "wake word heard\(m.command.isEmpty ? "" : ": \"\(m.command)\"")")
+        if wantsLive {
+            startLive()
+        } else {
+            audio.chime()
+            beginListening(followUp: false, keep: true)
+        }
+    }
+
+    private var wantsLive: Bool {
+        Settings.shared.voiceMode == "gemini" && Settings.shared.geminiKey != nil && Date() > liveBlockedUntil
+    }
+
+    /// Collect a request. `followUp`: no wake word needed (just after he spoke). `keep`: what was
+    /// already heard is part of it.
+    private func beginListening(followUp: Bool, keep: Bool = false) {
+        if !keep { resetHearing() }
+        phase = .listening
+        turnStarted = Date()
+        lastTextAt = Date()
+        listenDeadline = Date().addingTimeInterval(followUp ? 6 : 8)
+    }
+
+    private var currentCommand: String {
+        let u = utterance
+        if let m = wake.find(in: u) { return m.command }
+        return u
+    }
+
+    private func onTick() {
+        guard phase == .listening else { return }
+        let cmd = currentCommand
+        let now = Date()
+        if cmd.isEmpty {
+            if let d = listenDeadline, now > d {
+                phase = .idle
+                ignoreUntilNewPhrase = !phrase.isEmpty
+                resetHearing()
+            }
+            return
+        }
+        if endOfTurn.isDone(text: cmd, silentFor: now.timeIntervalSince(lastTextAt), turnLength: now.timeIntervalSince(turnStarted)) {
+            consumed = (committed + " " + phrase).trimmingCharacters(in: .whitespaces)
+            ears?.reset()
+            submit(cmd)
+        }
+    }
+
+    // MARK: on-device conversation
+
+    /// Handles a request on-device: instant answers here, everything else through the brain.
+    func submit(_ raw: String) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        lastHeard = text
+        Log.info("heard", text)
+        requestID += 1
+        let id = requestID
+        changed()
+
+        if Answer.isGoodbye(text) {
+            phase = .speaking
+            say(["Very good, \(Settings.shared.address).", "Of course.", "I'll be here."].randomElement()!, then: .idle)
+            return
+        }
+        if let q = QuickIntent.parse(text) {
+            phase = .thinking
+            Task {
+                let answer = await quick(q)
+                await MainActor.run { if id == self.requestID { self.say(answer) } }
+            }
+            return
+        }
+        phase = .thinking
+        var chunker = SentenceChunker()
+        var spoke = false
+        var full = ""
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) { [weak self] in
+            guard let self, id == self.requestID, !spoke, self.phase == .thinking else { return }
+            spoke = true
+            self.phase = .speaking
+            self.voice.speak(["One moment.", "Let me check.", "Just a second.", "On it."].randomElement()!)
+        }
+        brain.ask(text, onDelta: { [weak self] delta in
+            guard let self, id == self.requestID else { return }
+            full += delta
+            for piece in chunker.add(delta) {
+                spoke = true
+                if self.phase != .confirming { self.phase = .speaking }
+                self.voice.speak(piece)
+            }
+        }, done: { [weak self] answer, isError in
+            guard let self, id == self.requestID else { return }
+            if full.isEmpty {
+                self.say(answer)
+            } else if let rest = chunker.finish() {
+                self.voice.speak(rest)
+            }
+            self.lastSaid = full.isEmpty ? answer : full
+            self.changed()
+            if isError { Log.warn("brain", answer) }
+            if !self.voice.isSpeaking { self.finishedSpeaking() }
+        })
+    }
+
+    private func quick(_ q: QuickIntent) async -> String {
+        func t(_ name: String, _ args: JSON) async -> String { await tools.run(name, args, caller: .local).0 }
+        switch q {
+        case .time: return "It's \(Clock.time(Date()))."
+        case .date: return "It's \(Clock.day(Date()))."
+        case .timer(let s, let label): return await t("set_timer", ["seconds": .num(s), "label": .str(label)])
+        case .cancelTimers: return await t("cancel_timer", [:])
+        case .music(let a): return await t("music", ["action": .string(a)])
+        case .volume(let c): return await t("volume", ["change": .string(c)])
+        case .volumeLevel(let l): return await t("volume", ["level": .num(l)])
+        }
+    }
+
+    private var afterSpeaking: Phase = .listening
+
+    /// Speaks text; afterwards listens briefly for a follow-up (or goes back to waiting for his name).
+    func say(_ text: String, then next: Phase = .listening) {
+        lastSaid = text
+        afterSpeaking = next
+        phase = .speaking
+        voice.speak(text)
+        changed()
+    }
+
+    private func finishedSpeaking() {
+        guard phase == .speaking else { return }
+        if afterSpeaking == .idle {
+            afterSpeaking = .listening
+            phase = .idle
+            ignoreUntilNewPhrase = true
+            resetHearing()
+        } else {
+            beginListening(followUp: true)
+        }
+    }
+
+    // MARK: Gemini Live
+
+    private func startLive() {
+        ringLock.lock()
+        let prebuffer = ring
+        ringLock.unlock()
+        audio.chime()
+        let c = LiveConversation(audio: audio, tools: tools, brain: brain, instructions: liveInstructions())
+        c.onHeard = { [weak self] t in self?.lastHeard = t; self?.changed() }
+        c.onSaid = { [weak self] t in self?.lastSaid = t; self?.changed() }
+        c.onEnd = { [weak self] how in self?.liveEnded(how) }
+        ringLock.lock(); live = c; ringLock.unlock()
+        phase = .live
+        c.start(prebuffer: prebuffer)
+    }
+
+    private func liveEnded(_ how: LiveConversation.End) {
+        ringLock.lock(); live = nil; ringLock.unlock()
+        switch how {
+        case .finished:
+            audio.chime(up: false)
+            phase = .idle
+            ignoreUntilNewPhrase = true
+            resetHearing()
+        case .failed(let f, let why), .unavailable(let f, let why):
+            Log.warn("live", "Gemini unavailable (\(f)): \(why)")
+            problem = why
+            switch f {
+            case .badKey: liveBlockedUntil = Date().addingTimeInterval(3600)
+            case .quota: liveBlockedUntil = Date().addingTimeInterval(1800)
+            default: liveBlockedUntil = Date().addingTimeInterval(120)
+            }
+            if case .unavailable = how {
+                // carry on with this request on-device: the recogniser was still listening
+                beginListening(followUp: false, keep: true)
+                if f == .badKey || f == .quota { voice.speak(why) }
+            } else {
+                say(why + " I'll carry on with my on-device voice.", then: .listening)
+            }
+        }
+        changed()
+    }
+
+    // MARK: confirmation and announcements
+
+    /// Asks the user yes or no, out loud, and waits for the answer (15 s, then "no").
+    func confirm(_ question: String) async -> Bool {
+        if let c = live, c.ready { return await c.confirm(question) }
+        return await withCheckedContinuation { cont in
+            DispatchQueue.main.async {
+                self.confirmWaiter?.resume(returning: false)
+                self.confirmWaiter = cont
+                self.resumeAfterConfirm = self.phase == .confirming ? self.resumeAfterConfirm : self.phase
+                self.voice.stop()
+                self.voice.speak(question)
+                self.resetHearing()
+                self.phase = .confirming
+                DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+                    guard let self, let w = self.confirmWaiter else { return }
+                    self.confirmWaiter = nil
+                    self.phase = self.resumeAfterConfirm
+                    self.voice.speak("I'll leave it, then.")
+                    w.resume(returning: false)
+                }
+            }
+        }
+    }
+
+    /// The brain wants to use something that needs permission.
+    private func approve(_ args: JSON) async -> (String, Bool) {
+        let tool = args["tool_name"]?.string ?? "a tool"
+        let input = args["input"] ?? [:]
+        let question: String
+        switch tool {
+        case "Bash":
+            let what = input["description"]?.string ?? "run a command on your Mac"
+            question = "May I \(what.prefix(1).lowercased() + what.dropFirst())?"
+        case "Write", "Edit", "MultiEdit", "NotebookEdit":
+            let file = (input["file_path"]?.string).map { URL(fileURLWithPath: $0).lastPathComponent } ?? "a file"
+            question = "May I change \(file)?"
+        default:
+            question = "May I use \(tool.replacingOccurrences(of: "mcp__", with: "").replacingOccurrences(of: "_", with: " "))?"
+        }
+        Log.info("brain", "permission asked: \(tool) \(input.text.prefix(200))")
+        let ok = await confirm(question)
+        return (Claude.permission(allow: ok, input: input), false)
+    }
+
+    func announce(_ text: String) {
+        if let c = live, c.ready { c.announce(text); return }
+        say(text, then: phase == .idle ? .idle : .listening)
+    }
+
+    /// A request typed in the menu.
+    func typed(_ text: String) {
+        if let c = live, c.ready { c.send(text: text); return }
+        if wantsLive {
+            // open a conversation and hand it the text once it's connected
+            startLive()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.live?.send(text: text) }
+            return
+        }
+        submit(text)
+    }
+
+    /// The menu's "Talk to JARVIS": as if his name had been said.
+    func talk() {
+        if wantsLive { startLive() } else { audio.chime(); beginListening(followUp: false) }
+    }
+
+    // MARK: instructions
+
+    private var memoryNote: String {
+        let m = memory.briefing()
+        return m.isEmpty ? "Nothing yet." : "\n" + m
+    }
+
+    func liveInstructions() -> String {
+        let s = Settings.shared
+        let name = s.userName.isEmpty ? "" : " Their name is \(s.userName)."
+        return """
+        You are J.A.R.V.I.S., the user's personal assistant on their Mac: a calm, capable, quietly witty British butler. \
+        Speak with a refined \(s.accent) accent, warmly and naturally, like a person in conversation, never like a narrator. \
+        Address the user as "\(s.address)".\(name)
+        Keep replies short: usually one or two sentences. Summarise rather than list. No markdown, no reading out web addresses. \
+        Use the 24-hour clock. The local time zone is \(TimeZone.current.identifier); when this conversation began it was \(Clock.spoken(Date())).
+        The conversation began when the user said your name, "Jarvis"; don't remark on it. If you didn't catch something, ask briefly. \
+        If they go quiet, don't fill the silence.
+        Use your tools for their calendar, reminders, messages, music, volume, apps, timers, alarms, weather, news, memory and the Mac. \
+        For anything else that needs research, several steps, files, the web, writing or careful thought, call ask_brain with the full request, \
+        tell the user in a few words that you're on it, and keep talking naturally; when the answer arrives, give it in your own words, briefly.
+        Before sending a message or quitting an app, read it back and ask; call the tool with confirmed=true only after a clear yes.
+        When the user says goodbye or that's all, say a short farewell and call end_conversation.
+        When you learn something lasting about them (a preference, a person, a routine), call remember.
+        What you know about the user:\(memoryNote)
+        """
+    }
+
+    func brainInstructions() -> String {
+        let s = Settings.shared
+        return """
+        You are the brain of J.A.R.V.I.S., a voice assistant on the user's Mac. Your answers are spoken aloud, \
+        directly or relayed by JARVIS's voice, so be brief and conversational: plain sentences, no markdown, no lists or tables, \
+        no code or web addresses unless asked; summarise rather than enumerate. Speak as a capable British butler and address the user as "\(s.address)". \
+        Use the 24-hour clock; the local time zone is \(TimeZone.current.identifier).
+        Use the mcp__jarvis__ tools for the user's calendar, reminders, messages, music, volume, apps, timers, weather, news, memory and Mac controls, \
+        in preference to shell commands. When you learn a lasting fact about the user, call mcp__jarvis__remember. \
+        Risky actions are confirmed with the user by the tools themselves; don't ask twice.
+        Your working folder is for scratch files only.
+        What you know about the user:\(memoryNote)
+        """
+    }
+}

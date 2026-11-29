@@ -7,6 +7,18 @@ Release numbers are MAJOR.MINOR from the `VERSION` file plus the number of commi
 (`scripts/version.sh`); the running version is at the top of the menu-bar menu. The 30 builds published
 between 14 and 23 November 2026 count as 1.0 to 1.30; everything below "2.0" is from that series.
 
+## 3.0 — rebuilt from scratch
+
+JARVIS 3 is a new, native Mac app written in Swift. None of the Python version remains.
+
+- Hearing: Apple voice-processing echo cancellation, plus Apple's on-device speech recognition (SpeechAnalyzer on macOS 26+, SFSpeechRecognizer before that).
+- Wake word: spotted in the live transcript. Turns end on a natural pause, with longer patience after an unfinished phrase.
+- Voice: Gemini Live (v1beta WebSocket) speech to speech, with tools, session resumption and barge-in. Falls back to Apple's best installed voice.
+- Brain: one long-lived Claude Code process (stream-json), with JARVIS's tools over MCP. Anything risky is confirmed out loud.
+- Tools: calendar, reminders, Messages, Music and Spotify, volume, apps, web, timers and alarms, weather, news, memory, Shortcuts and Mac status.
+- Size: about 3 MB, down from about 1 GB.
+- The installer removes what JARVIS 2 left behind, including its voice models.
+
 ## 2.0: talks like a person
 - **Natural voice**: Qwen3-TTS (1.7B, Apache-2.0) on the Mac, free and offline, in an original British
   voice designed for JARVIS from a written description: Butler (default), Assistant or Gentleman, chosen

@@ -1,0 +1,210 @@
+import AVFoundation
+import Foundation
+import Speech
+
+/// Turns microphone audio into words, on this Mac.
+///
+/// On macOS 26 and later this is Apple's new SpeechAnalyzer (fast, accurate, no time limit, and no
+/// extra permission beyond the microphone). On older systems it is the on-device SFSpeechRecognizer.
+/// Either way the listener sees one thing: the text of what is being said right now, updated as
+/// the words arrive, plus a signal when a phrase is final.
+protocol Transcriber: AnyObject {
+    /// (text of the current phrase, is it final). Called on the main queue.
+    var onText: ((String, Bool) -> Void)? { get set }
+    var onFailure: ((String) -> Void)? { get set }
+    var name: String { get }
+    func start() async throws
+    func feed(_ buffer: AVAudioPCMBuffer)
+    /// A request has been taken: start a fresh phrase (the old recogniser keeps one running text).
+    func reset()
+    func stop()
+}
+
+enum Ears {
+    /// The best recogniser this Mac has.
+    static func make() -> Transcriber {
+        if #available(macOS 26.0, *), SpeechTranscriber.isAvailable {
+            return ModernTranscriber()
+        }
+        return LegacyTranscriber()
+    }
+}
+
+// MARK: - macOS 26+: SpeechAnalyzer
+
+@available(macOS 26.0, *)
+final class ModernTranscriber: Transcriber {
+    var onText: ((String, Bool) -> Void)?
+    var onFailure: ((String) -> Void)?
+    let name = "SpeechAnalyzer"
+
+    private var analyzer: SpeechAnalyzer?
+    private var transcriber: SpeechTranscriber?
+    private var continuation: AsyncStream<AnalyzerInput>.Continuation?
+    private var resultsTask: Task<Void, Never>?
+    private var format: AVAudioFormat?
+    private var converter: AVAudioConverter?
+    private let lock = NSLock()
+    private var stopped = false
+
+    func start() async throws {
+        stopped = false
+        let wanted = Locale.current.language.languageCode?.identifier == "en" ? Locale.current : Locale(identifier: "en-GB")
+        var locale = await SpeechTranscriber.supportedLocale(equivalentTo: wanted)
+        if locale == nil { locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) }
+        guard let locale else { throw NSError(domain: "JARVIS.ears", code: 1, userInfo: [NSLocalizedDescriptionKey: "No English speech model on this Mac"]) }
+
+        let t = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [t]) {
+            Log.info("ears", "downloading Apple's speech model for \(locale.identifier)…")
+            try await request.downloadAndInstall()
+            Log.info("ears", "speech model installed")
+        }
+        guard let fmt = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [t]) else {
+            throw NSError(domain: "JARVIS.ears", code: 2, userInfo: [NSLocalizedDescriptionKey: "Speech model has no usable audio format"])
+        }
+        let a = SpeechAnalyzer(modules: [t])
+        let (stream, cont) = AsyncStream<AnalyzerInput>.makeStream()
+        lock.lock()
+        transcriber = t; analyzer = a; continuation = cont; format = fmt; converter = nil
+        lock.unlock()
+
+        resultsTask = Task { [weak self] in
+            do {
+                for try await r in t.results {
+                    let text = String(r.text.characters)
+                    let final = r.isFinal
+                    DispatchQueue.main.async { self?.onText?(text, final) }
+                }
+            } catch {
+                guard let self, !self.stopped else { return }
+                let msg = error.localizedDescription
+                Log.warn("ears", "speech analyzer stopped: \(msg)")
+                DispatchQueue.main.async { self.onFailure?(msg) }
+            }
+        }
+        try await a.prepareToAnalyze(in: fmt)
+        try await a.start(inputSequence: stream)
+        Log.info("ears", "listening with SpeechAnalyzer (\(locale.identifier), \(Int(fmt.sampleRate)) Hz)")
+    }
+
+    func feed(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        let fmt = format, cont = continuation
+        if let fmt, buffer.format != fmt, converter == nil || converter?.inputFormat != buffer.format {
+            converter = AVAudioConverter(from: buffer.format, to: fmt)
+            converter?.primeMethod = .none
+        }
+        let conv = converter
+        lock.unlock()
+        guard let fmt, let cont else { return }
+        if buffer.format == fmt { cont.yield(AnalyzerInput(buffer: buffer)); return }
+        guard let conv, let out = AudioEngine.convert(buffer, with: conv, to: fmt) else { return }
+        cont.yield(AnalyzerInput(buffer: out))
+    }
+
+    func reset() {}
+
+    func stop() {
+        stopped = true
+        lock.lock()
+        let a = analyzer, cont = continuation
+        analyzer = nil; transcriber = nil; continuation = nil
+        lock.unlock()
+        cont?.finish()
+        resultsTask?.cancel()
+        resultsTask = nil
+        if let a { Task { await a.cancelAndFinishNow() } }
+    }
+}
+
+// MARK: - older macOS: SFSpeechRecognizer, on-device
+
+final class LegacyTranscriber: NSObject, Transcriber {
+    var onText: ((String, Bool) -> Void)?
+    var onFailure: ((String) -> Void)?
+    let name = "SFSpeechRecognizer"
+
+    private let recognizer: SFSpeechRecognizer? = SFSpeechRecognizer(locale: Locale(identifier: "en-GB")) ?? SFSpeechRecognizer()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    private var started = Date()
+    private var running = false
+    private var restarting = false
+    private let lock = NSLock()
+
+    static func authorize() async -> Bool {
+        if SFSpeechRecognizer.authorizationStatus() == .authorized { return true }
+        return await withCheckedContinuation { c in
+            SFSpeechRecognizer.requestAuthorization { s in c.resume(returning: s == .authorized) }
+        }
+    }
+
+    func start() async throws {
+        guard await LegacyTranscriber.authorize() else {
+            throw NSError(domain: "JARVIS.ears", code: 3, userInfo: [NSLocalizedDescriptionKey: "Speech recognition isn't allowed (System Settings › Privacy & Security › Speech Recognition)"])
+        }
+        guard let recognizer, recognizer.isAvailable else {
+            throw NSError(domain: "JARVIS.ears", code: 4, userInfo: [NSLocalizedDescriptionKey: "Speech recognition isn't available"])
+        }
+        running = true
+        begin()
+        Log.info("ears", "listening with SFSpeechRecognizer (on-device: \(recognizer.supportsOnDeviceRecognition))")
+    }
+
+    /// One recognition request; replaced after each final result and every 50 s, since a request
+    /// isn't meant to run forever.
+    private func begin() {
+        guard running, let recognizer else { return }
+        let r = SFSpeechAudioBufferRecognitionRequest()
+        r.shouldReportPartialResults = true
+        r.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+        r.addsPunctuation = true
+        r.contextualStrings = ["Jarvis", "Hey Jarvis"]
+        r.taskHint = .dictation
+        lock.lock(); request = r; started = Date(); restarting = false; lock.unlock()
+        task = recognizer.recognitionTask(with: r) { [weak self] result, error in
+            guard let self else { return }
+            if let result {
+                let text = result.bestTranscription.formattedString
+                let final = result.isFinal
+                DispatchQueue.main.async { self.onText?(text, final) }
+                if final { self.restart() }
+            } else if let error {
+                let code = (error as NSError).code
+                // 1110 "no speech detected" and 216/301 cancellations are routine
+                if ![1110, 216, 301, 203].contains(code) { Log.warn("ears", "recogniser: \(error.localizedDescription) (\(code))") }
+                self.restart()
+            }
+        }
+    }
+
+    private func restart() {
+        lock.lock()
+        restarting = true
+        request?.endAudio()
+        request = nil
+        lock.unlock()
+        task?.cancel()
+        task = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.begin() }
+    }
+
+    func feed(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        let r = request
+        let old = !restarting && Date().timeIntervalSince(started) > 50
+        if old { restarting = true }
+        lock.unlock()
+        r?.append(buffer)
+        if old { DispatchQueue.main.async { [weak self] in self?.restart() } }
+    }
+
+    func reset() { DispatchQueue.main.async { [weak self] in self?.restart() } }
+
+    func stop() {
+        running = false
+        lock.lock(); request?.endAudio(); request = nil; lock.unlock()
+        task?.cancel(); task = nil
+    }
+}

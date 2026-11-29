@@ -1,0 +1,392 @@
+import AVFoundation
+import Foundation
+import JarvisCore
+
+/// `JARVIS --selftest [--report file.json] [--only name,name]`
+///
+/// Exercises every layer of the real app on a real Mac: the bundle, tools, the brain bridge, audio,
+/// the on-device voice, speech recognition (fed with JARVIS's own synthesised speech), and, when a
+/// Gemini key is present, a spoken request to Gemini Live answered with a tool call and a voice.
+/// GitHub's Macs run this before a release is published.
+enum SelfTest {
+    enum Status: String { case pass = "PASS", warn = "WARN", fail = "FAIL", skip = "SKIP" }
+    struct Result { let name: String; let status: Status; let detail: String }
+
+    nonisolated(unsafe) static var results: [Result] = []
+
+    static func record(_ name: String, _ status: Status, _ detail: String) {
+        results.append(Result(name: name, status: status, detail: detail))
+        print("[\(status.rawValue)] \(name): \(detail)")
+        fflush(stdout)
+    }
+
+    static func main(_ args: [String]) -> Never {
+        Log.echo = ProcessInfo.processInfo.environment["JARVIS_SELFTEST_VERBOSE"] != nil
+        let report = value(after: "--report", in: args)
+        let only = value(after: "--only", in: args).map { Set($0.split(separator: ",").map(String.init)) }
+        print("JARVIS \(AppInfo.version) (\(AppInfo.build)) self-test on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        Task {
+            let checks: [(String, () async -> Void)] = [
+                ("bundle", bundle), ("tools", tools), ("weather", weather), ("news", news), ("bridge", bridge),
+                ("brain", brain), ("brain-real", realBrain), ("audio", audio), ("voice", voice), ("ears", ears), ("gemini", gemini),
+            ]
+            for (name, check) in checks where only == nil || only!.contains(name) {
+                await check()
+            }
+            finish(report)
+        }
+        RunLoop.main.run()
+        exit(0)
+    }
+
+    static func value(after flag: String, in args: [String]) -> String? {
+        guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
+    static func finish(_ report: String?) -> Never {
+        let fails = results.filter { $0.status == .fail }
+        let summary = "\(results.filter { $0.status == .pass }.count) passed, \(results.filter { $0.status == .warn }.count) warnings, \(fails.count) failed, \(results.filter { $0.status == .skip }.count) skipped"
+        print("Self-test: \(summary)")
+        if let report {
+            let j: JSON = ["version": .string(AppInfo.version), "summary": .string(summary),
+                           "results": .array(results.map { ["name": .string($0.name), "status": .string($0.status.rawValue), "detail": .string($0.detail)] })]
+            try? j.data.write(to: URL(fileURLWithPath: report))
+        }
+        exit(fails.isEmpty ? 0 : 1)
+    }
+
+    static func tempDir() -> URL {
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("jarvis-selftest-\(ProcessInfo.processInfo.processIdentifier)")
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+
+    static func sleep(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+
+    /// Waits until `cond` is true or the time runs out; returns whether it came true.
+    static func wait(_ seconds: Double, _ cond: @escaping () -> Bool) async -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            let ok = await MainActor.run { cond() }
+            if ok { return true }
+            await sleep(0.1)
+        }
+        return await MainActor.run { cond() }
+    }
+
+    // MARK: checks
+
+    static func bundle() async {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let keys = ["NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription", "NSCalendarsFullAccessUsageDescription",
+                    "NSRemindersFullAccessUsageDescription", "NSContactsUsageDescription", "NSAppleEventsUsageDescription"]
+        let missing = keys.filter { (info[$0] as? String)?.isEmpty != false }
+        if Bundle.main.bundleIdentifier == nil { record("bundle", .fail, "not running from JARVIS.app"); return }
+        record("bundle", missing.isEmpty ? .pass : .fail,
+               missing.isEmpty ? "\(Bundle.main.bundleIdentifier!) \(AppInfo.version), all permission descriptions present" : "missing: \(missing.joined(separator: ", "))")
+    }
+
+    static func tools() async {
+        let mem = Memory(url: tempDir().appendingPathComponent("memory.json"))
+        let kit = ToolKit(memory: mem, timers: Timers())
+        var problems: [String] = []
+        func check(_ name: String, _ args: JSON, _ expect: String) async {
+            let (text, err) = await kit.run(name, args, caller: .local)
+            if err || !text.lowercased().contains(expect.lowercased()) { problems.append("\(name): \(text)") }
+        }
+        await check("get_time", [:], "it is")
+        await check("set_timer", ["seconds": 600, "label": "tea"], "10 minutes")
+        await check("list_timers", [:], "tea")
+        await check("cancel_timer", ["label": "tea"], "cancelled")
+        await check("set_alarm", ["time": "06:30"], "06:30")
+        await check("cancel_timer", [:], "cancel")
+        await check("remember", ["fact": "The user takes their tea with honey"], "noted")
+        await check("recall", ["about": "tea"], "honey")
+        await check("forget", ["about": "tea honey"], "forgotten")
+        await check("mac", ["action": "status"], "memory")
+        // risky tools from the voice need the user's yes first
+        let (t, err) = await kit.run("messages_send", ["to": "+10000000000", "text": "hi"], caller: .voice)
+        if !err || !t.contains("confirm") { problems.append("messages_send didn't ask for confirmation: \(t)") }
+        record("tools", problems.isEmpty ? .pass : .fail, problems.isEmpty ? "time, timers, alarms, memory, Mac status, confirmation rule" : problems.joined(separator: " | "))
+    }
+
+    static func weather() async {
+        let kit = ToolKit(memory: Memory(url: tempDir().appendingPathComponent("m2.json")), timers: Timers())
+        for attempt in 0..<2 {
+            let (text, err) = await kit.run("get_weather", ["place": "Kolkata", "when": "now"], caller: .local)
+            if !err && text.contains("°C") { record("weather", .pass, text); return }
+            if attempt == 1 { record("weather", .fail, text) }
+            await sleep(2)
+        }
+    }
+
+    static func news() async {
+        let kit = ToolKit(memory: Memory(url: tempDir().appendingPathComponent("m3.json")), timers: Timers())
+        for attempt in 0..<2 {
+            let (text, err) = await kit.run("get_news", ["count": 3], caller: .local)
+            if !err && text.contains("1.") { record("news", .pass, text.replacingOccurrences(of: "\n", with: " / ")); return }
+            if attempt == 1 { record("news", .warn, text) }
+            await sleep(2)
+        }
+    }
+
+    static func bridge() async {
+        let sock = tempDir().appendingPathComponent("t.sock").path
+        setenv("JARVIS_SOCKET", sock, 1)
+        let kit = ToolKit(memory: Memory(url: tempDir().appendingPathComponent("m4.json")), timers: Timers())
+        let server = ToolServer { name, args in await kit.run(name, args, caller: .brain) }
+        do { try server.start() } catch { record("bridge", .fail, "socket: \(error)"); return }
+
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: AppInfo.executable)
+        p.arguments = ["mcp"]
+        var env = ProcessInfo.processInfo.environment
+        env["JARVIS_SOCKET"] = sock
+        p.environment = env
+        let inPipe = Pipe(), outPipe = Pipe()
+        p.standardInput = inPipe; p.standardOutput = outPipe
+        do { try p.run() } catch { record("bridge", .fail, "couldn't start JARVIS mcp: \(error)"); return }
+        let lines = [
+            #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"selftest","version":"1"}}}"#,
+            #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+            #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_time","arguments":{}}}"#,
+        ]
+        for l in lines { inPipe.fileHandleForWriting.write(Data((l + "\n").utf8)) }
+        var got = Data()
+        let reader = outPipe.fileHandleForReading
+        let deadline = Date().addingTimeInterval(15)
+        var replies: [Int: JSON] = [:]
+        while Date() < deadline && replies.count < 3 {
+            let d = await withCheckedContinuation { (c: CheckedContinuation<Data, Never>) in
+                DispatchQueue.global().async { c.resume(returning: reader.availableData) }
+            }
+            if d.isEmpty { break }
+            got.append(d)
+            for line in String(decoding: got, as: UTF8.self).split(separator: "\n") {
+                if let j = JSON.parse(String(line)), let id = j["id"]?.int { replies[id] = j }
+            }
+        }
+        try? inPipe.fileHandleForWriting.close()
+        p.terminate()
+        let tools = replies[2]?["result"]?["tools"]?.array ?? []
+        let time = replies[3]?["result"]?["content"]?[0]?["text"]?.string ?? ""
+        let ok = replies[1]?["result"]?["serverInfo"]?["name"] == .string("jarvis") && tools.contains { $0["name"] == .string("approve") } && time.contains("It is")
+        record("bridge", ok ? .pass : .fail, ok ? "Claude Code ↔ JARVIS tools: \(tools.count) tools, get_time → \(time)" : "replies: \(replies.mapValues { $0.text.prefix(200) })")
+    }
+
+    static func brain() async {
+        let dir = tempDir()
+        let fake = dir.appendingPathComponent("claude")
+        let script = """
+        #!/bin/bash
+        printf '%s\\n' "$@" > "\(dir.path)/args.txt"
+        n=0
+        while IFS= read -r line; do
+          n=$((n+1))
+          echo '{"type":"system","subtype":"init","session_id":"selftest","mcp_servers":[{"name":"jarvis","status":"connected"}]}'
+          echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello from "}},"parent_tool_use_id":null}'
+          echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"the test brain, answer '$n'."}},"parent_tool_use_id":null}'
+          echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello from the test brain, answer '$n'.","session_id":"selftest"}'
+        done
+        """
+        try? script.write(to: fake, atomically: true, encoding: .utf8)
+        chmod(fake.path, 0o755)
+        setenv("JARVIS_CLAUDE_PATH", fake.path, 1)
+        let b = Brain()
+        b.instructions = { "Test instructions" }
+        var streamed = ""
+        let (a1, e1) = await withCheckedContinuation { (c: CheckedContinuation<(String, Bool), Never>) in
+            b.ask("hello", onDelta: { streamed += $0 }) { a, e in c.resume(returning: (a, e)) }
+        }
+        let (a2, e2) = await b.ask("again")
+        b.stop()
+        unsetenv("JARVIS_CLAUDE_PATH")
+        let args = (try? String(contentsOf: dir.appendingPathComponent("args.txt"), encoding: .utf8)) ?? ""
+        var problems: [String] = []
+        if e1 || !a1.contains("answer 1") { problems.append("first answer: \(a1)") }
+        if !streamed.contains("test brain") { problems.append("nothing streamed") }
+        if e2 || !a2.contains("answer 2") { problems.append("second answer (same process): \(a2)") }
+        for flag in ["--input-format", "stream-json", "--permission-prompt-tool", "mcp__jarvis__approve", "--mcp-config", "--append-system-prompt"] where !args.contains(flag) {
+            problems.append("missing \(flag)")
+        }
+        record("brain", problems.isEmpty ? .pass : .fail, problems.isEmpty ? "streamed answers over one long-lived process: \(a1) / \(a2)" : problems.joined(separator: " | "))
+    }
+
+    /// With JARVIS_REAL_CLAUDE set (CI installs Claude Code without signing in): the real CLI must
+    /// accept JARVIS's command line and report that it isn't signed in.
+    static func realBrain() async {
+        guard let path = ProcessInfo.processInfo.environment["JARVIS_REAL_CLAUDE"], FileManager.default.isExecutableFile(atPath: path) else {
+            record("brain-real", .skip, "Claude Code not installed here")
+            return
+        }
+        setenv("JARVIS_CLAUDE_PATH", path, 1)
+        let b = Brain()
+        b.instructions = { "Test" }
+        let (answer, isError) = await b.ask("hello")
+        b.stop()
+        unsetenv("JARVIS_CLAUDE_PATH")
+        let flagProblem = answer.lowercased().contains("unknown option") || answer.lowercased().contains("error: option")
+        if flagProblem { record("brain-real", .fail, "Claude Code rejected the command line: \(answer)"); return }
+        if isError { record("brain-real", .pass, "Claude Code accepted JARVIS's command line; unsigned answer: \(answer.prefix(160))"); return }
+        record("brain-real", .pass, "answered: \(answer.prefix(160))")
+    }
+
+    nonisolated(unsafe) static var sharedAudio: AudioEngine?
+
+    static func audio() async {
+        let a = AudioEngine()
+        do {
+            try a.start(echoCancellation: true)
+            a.chime()
+            await sleep(0.6)
+            record("audio", .pass, "engine running, echo cancellation \(a.echoCancelling ? "on" : "off (no microphone here)")")
+            sharedAudio = a
+        } catch {
+            do {
+                try a.start(echoCancellation: false)
+                sharedAudio = a
+                record("audio", .warn, "engine runs without voice processing: \(error.localizedDescription)")
+            } catch {
+                record("audio", .warn, "no audio devices on this machine: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    static func render(_ text: String) async -> [AVAudioPCMBuffer] {
+        var keep: AVSpeechSynthesizer?
+        let bufs = await withCheckedContinuation { (c: CheckedContinuation<[AVAudioPCMBuffer], Never>) in
+            DispatchQueue.main.async {
+                var done = false
+                keep = LocalVoice.render(text) { b in if !done { done = true; c.resume(returning: b) } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 20) { if !done { done = true; c.resume(returning: []) } }
+            }
+        }
+        _ = keep
+        return bufs
+    }
+
+    static func voice() async {
+        let bufs = await render("Good evening, sir. All systems are ready.")
+        let frames = bufs.reduce(0) { $0 + Int($1.frameLength) }
+        let rate = bufs.first?.format.sampleRate ?? 22050
+        var peak: Float = 0
+        for b in bufs { if let m = AudioEngine.firstChannel(b), let p = m.floatChannelData?[0] { for i in 0..<Int(m.frameLength) { peak = max(peak, abs(p[i])) } } }
+        let secs = Double(frames) / rate
+        let name = LocalVoice.bestVoice()?.name ?? "?"
+        if secs > 0.8 && peak > 0.01 {
+            record("voice", .pass, String(format: "on-device voice %@ spoke %.1f s (peak %.2f)", name, secs, peak))
+            sharedAudio?.play(buffer: bufs[0])
+        } else {
+            record("voice", .fail, "no speech came out (\(frames) frames, peak \(peak))")
+        }
+    }
+
+    /// Speech as the microphone would deliver it: 16 kHz mono float, with silence after.
+    static func asMic(_ bufs: [AVAudioPCMBuffer], silence: Double) -> [AVAudioPCMBuffer] {
+        let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
+        var out: [AVAudioPCMBuffer] = []
+        var conv: AVAudioConverter?
+        for b in bufs {
+            guard let mono = AudioEngine.firstChannel(b) else { continue }
+            if conv == nil { conv = AVAudioConverter(from: mono.format, to: fmt) }
+            if let c = conv, let x = AudioEngine.convert(mono, with: c, to: fmt) { out.append(x) }
+        }
+        let n = AVAudioFrameCount(16000 * silence)
+        if let s = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: n) { s.frameLength = n; out.append(s) }
+        // split into ~100 ms pieces like the microphone tap
+        var pieces: [AVAudioPCMBuffer] = []
+        for b in out {
+            var i: AVAudioFrameCount = 0
+            while i < b.frameLength {
+                let len = min(1600, b.frameLength - i)
+                guard let p = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: len) else { break }
+                p.frameLength = len
+                p.floatChannelData![0].update(from: b.floatChannelData![0] + Int(i), count: Int(len))
+                pieces.append(p)
+                i += len
+            }
+        }
+        return pieces
+    }
+
+    static func ears() async {
+        let speech = await render("Jarvis, what time is it?")
+        guard !speech.isEmpty else { record("ears", .fail, "couldn't synthesise test speech"); return }
+        let pieces = asMic(speech, silence: 2.5)
+        let t = Ears.make()
+        var heard = ""
+        t.onText = { text, _ in heard = text }
+        do {
+            try await t.start()
+        } catch {
+            record("ears", .warn, "\(t.name) couldn't start here: \(error.localizedDescription)")
+            return
+        }
+        for p in pieces {
+            t.feed(p)
+            await sleep(0.02)
+        }
+        let wake = WakeWord()
+        let ok = await wait(25) { wake.find(in: heard)?.command.lowercased().contains("time") == true }
+        t.stop()
+        record("ears", ok ? .pass : .fail, "\(t.name) heard: \"\(heard)\"\(ok ? " → wake word and request found" : "")")
+    }
+
+    static func gemini() async {
+        guard let key = ProcessInfo.processInfo.environment["GEMINI_API_KEY"], !key.isEmpty else {
+            record("gemini", .skip, "no GEMINI_API_KEY here")
+            return
+        }
+        // 1. which models accept JARVIS's setup
+        var working: [String] = []
+        var notes: [String] = []
+        for m in Live.models {
+            let s = GeminiSocket()
+            let cfg = Live.Config(model: m, voice: "Charon", instructions: "You are JARVIS, a British butler.", tools: Tools.forVoice)
+            do {
+                try await s.connect(key: key, config: cfg)
+                working.append(m)
+                s.close()
+            } catch let f as GeminiSocket.Failure {
+                notes.append("\(m): \(f.description.prefix(160))")
+            } catch {
+                notes.append("\(m): \(error.localizedDescription)")
+            }
+        }
+        record("gemini-setup", working.isEmpty ? .fail : .pass, working.isEmpty ? notes.joined(separator: " | ") : "accepted by \(working.joined(separator: ", "))\(notes.isEmpty ? "" : "; " + notes.joined(separator: " | "))")
+        guard let model = working.first else { return }
+        LiveConversation.preferredModel = model
+
+        // 2. a spoken request, end to end: speech in → tool call → spoken answer
+        let audio = sharedAudio ?? AudioEngine()
+        let kit = ToolKit(memory: Memory(url: tempDir().appendingPathComponent("m5.json")), timers: Timers())
+        let brain = Brain()
+        let c = LiveConversation(audio: audio, tools: kit, brain: brain,
+                                 instructions: "You are J.A.R.V.I.S., a British butler. Keep replies to one sentence. Always use your tools for the time.")
+        var calls: [String] = []
+        var said = ""
+        var heardText = ""
+        var ended: LiveConversation.End?
+        await MainActor.run {
+            c.onToolCall = { calls.append($0) }
+            c.onSaid = { said += $0 + " " }
+            c.onHeard = { heardText = $0 }
+            c.onEnd = { ended = $0 }
+            c.start(prebuffer: Data())
+        }
+        let speech = asMic(await render("Jarvis, what time is it right now?"), silence: 0.2)
+        let connected = await wait(15) { c.ready || ended != nil }
+        guard connected, c.ready else { record("gemini-voice", .fail, "conversation didn't connect: \(String(describing: ended))"); return }
+        for p in speech { c.feed(Conductor.int16(p)); await sleep(0.1) }       // real time, like a microphone
+        // then silence, so Gemini notices the request has ended
+        let silence = Data(count: 16000 * 2 / 10)
+        for _ in 0..<40 { c.feed(silence); await sleep(0.1) }
+        let answered = await wait(25) { !said.isEmpty || ended != nil }
+        await MainActor.run { c.finish(.finished) }
+        let usedTool = calls.contains("get_time")
+        let detail = "heard \"\(heardText)\"; tools \(calls); said \"\(said.trimmingCharacters(in: .whitespaces))\""
+        record("gemini-voice", answered && !said.isEmpty ? (usedTool ? .pass : .warn) : .fail, detail)
+    }
+}

@@ -2,21 +2,21 @@
 # Installs (or updates) JARVIS.app in /Applications and opens it.
 #   curl -fsSL https://raw.githubusercontent.com/BireshwarChakravarty/JarvisServer/claude/eager-newton-yifemd/scripts/install-app.sh | bash
 #
-# Start completely fresh (removes JARVIS, its settings, data, models and permissions first):
+# Start completely fresh (removes JARVIS, its settings, memory, key and permissions first):
 #   curl -fsSL …/install-app.sh | bash -s -- --fresh
 #
-# Why it re-signs the app: macOS ties every privacy permission (camera, microphone, Accessibility,
-# Screen Recording…) to the app's code-signing identity. Downloaded builds are ad-hoc signed, so
-# each update looks like a brand-new app and your permissions silently stop applying. Here we
+# Why it re-signs the app: macOS ties every privacy permission (microphone, calendars,
+# automation…) to the app's code-signing identity. Downloaded builds are ad-hoc signed, so each
+# update would look like a new app and your permissions would silently stop applying. Here we
 # create a private "JARVIS Local" signing identity on THIS Mac (the key is generated here and never
-# leaves it) and sign every installed version with it, so macOS keeps recognising JARVIS and your
-# permissions survive updates.
+# leaves it) and sign every installed version with it, so macOS keeps recognising JARVIS.
 set -euo pipefail
 REPO="BireshwarChakravarty/JarvisServer"
 URL="https://github.com/$REPO/releases/download/jarvis-latest/JARVIS-macOS-AppleSilicon.zip"
 APP="/Applications/JARVIS.app"
 BUNDLE_ID="com.jarvisassistant.jarvis"
-SIGN_DIR="$HOME/Library/Application Support/JARVIS/signing"
+SUPPORT="$HOME/Library/Application Support/JARVIS"
+SIGN_DIR="$SUPPORT/signing"
 KC="$SIGN_DIR/jarvis-signing.keychain-db"
 NAME="JARVIS Local Code Signing"
 OPENSSL=/usr/bin/openssl   # macOS's LibreSSL: its PKCS#12 output is what `security import` reads
@@ -25,8 +25,10 @@ FRESH=0
 for arg in "$@"; do [[ "$arg" == "--fresh" ]] && FRESH=1; done
 
 if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
-  echo "JARVIS.app needs a Mac with Apple Silicon." >&2; exit 1
+  echo "JARVIS needs a Mac with Apple Silicon." >&2; exit 1
 fi
+MACOS_MAJOR="$(sw_vers -productVersion | cut -d. -f1)"
+if (( MACOS_MAJOR < 14 )); then echo "JARVIS needs macOS 14 or later." >&2; exit 1; fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -36,55 +38,65 @@ curl -fL --progress-bar "$URL" -o "$TMP/JARVIS.zip"
 ditto -x -k "$TMP/JARVIS.zip" "$TMP/x"
 [[ -d "$TMP/x/JARVIS.app" ]] || { echo "The download didn't contain JARVIS.app; nothing was changed." >&2; exit 1; }
 
-if [[ $FRESH == 1 ]]; then
-  echo "▸ Fresh install: removing JARVIS and everything it stored on this Mac…"
-  # turn the login item off while the app can still do it
-  curl -s -m 3 -X POST -H 'Content-Type: application/json' -d '{"enabled":false}' \
-    http://127.0.0.1:7777/api/setup/login-item >/dev/null 2>&1 || true
-  osascript -e 'tell application "JARVIS" to quit' >/dev/null 2>&1 || true
-  sleep 1; pkill -f "JARVIS.app/Contents/MacOS" >/dev/null 2>&1 || true
-  pkill -f "JARVIS-brain-workspace" >/dev/null 2>&1 || true             # its Claude Code / Codex helper, if left running
-  rm -rf "$APP" "$HOME/Applications/JARVIS.app"
-  rm -rf "$HOME/Library/Application Support/JARVIS" "$HOME/.jarvis"          # settings, faces, memory, models, logs
-  for id in com.jarvisassistant.jarvis com.jarvis.assistant; do
-    rm -rf "$HOME/Library/Caches/$id" "$HOME/Library/WebKit/$id" "$HOME/Library/HTTPStorages/$id" \
-           "$HOME/Library/HTTPStorages/$id.binarycookies" "$HOME/Library/Saved Application State/$id.savedState"
-    defaults delete "$id" >/dev/null 2>&1 || true
-    rm -f "$HOME/Library/Preferences/$id.plist"
-    tccutil reset All "$id" >/dev/null 2>&1 || true                    # every permission, asked afresh
-  done
-  for id in com.jarvisassistant.jarvis com.jarvis.assistant JARVIS; do
-    rm -rf "$HOME/Library/Logs/$id"                                    # logs, if any were written there
-  done
+quit_jarvis() {
+  osascript -e 'tell application id "com.jarvisassistant.jarvis" to quit' >/dev/null 2>&1 || true
+  sleep 1
+  pkill -f "JARVIS.app/Contents/MacOS" >/dev/null 2>&1 || true
+  pkill -f "JARVIS-brain-workspace" >/dev/null 2>&1 || true
+}
+
+# ── JARVIS 2 (the Python version) left things behind that V3 doesn't use: remove them once ────
+remove_v2_leftovers() {
+  local found=0
+  [[ -e "$HOME/.jarvis" || -f "$SUPPORT/config.yaml" || -d "$HOME/.cache/huggingface/hub/models--mlx-community--Kokoro-82M-bf16" ]] && found=1
+  ls -d "$HOME/.cache/huggingface/hub/"models--mlx-community--Qwen3-TTS-* >/dev/null 2>&1 && found=1
+  [[ $found == 1 ]] || return 0
+  echo "▸ Removing what JARVIS 2 left behind (its Python runtime data and voice models)…"
   launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.jarvis.assistant.plist" >/dev/null 2>&1 || true
   rm -f "$HOME/Library/LaunchAgents/com.jarvis.assistant.plist"
-  osascript -e 'tell application "System Events" to delete (every login item whose name is "JARVIS")' \
-    >/dev/null 2>&1 || true                                            # a login item left from an older build
-  while security delete-generic-password -s "JARVIS Anthropic API Key" >/dev/null 2>&1; do :; done
-  # JARVIS's conversations as Claude Code recorded them (its project folder for JARVIS's workspace).
-  # Your Claude sign-in and every other project of yours are left exactly as they are.
-  find "$HOME/.claude/projects" -maxdepth 1 -type d -name "*JARVIS-brain-workspace*" -exec rm -rf {} + 2>/dev/null || true
-  # speech models fetched through the Hugging Face cache (Apple Silicon voice and transcription)
+  rm -rf "$HOME/.jarvis"
+  if [[ -d "$SUPPORT" ]]; then
+    # keep the signing identity (so permissions carry over); everything else of V2's goes
+    find "$SUPPORT" -mindepth 1 -maxdepth 1 ! -name signing -exec rm -rf {} + 2>/dev/null || true
+  fi
   for repo in Kokoro-82M-bf16 whisper-large-v3-turbo whisper-large-v3-mlx whisper-medium.en-mlx \
               whisper-small.en-mlx whisper-base.en-mlx whisper-tiny.en-mlx; do
     rm -rf "$HOME/.cache/huggingface/hub/models--mlx-community--$repo"
   done
-  rm -rf "$HOME/.cache/huggingface/hub/"models--mlx-community--Qwen3-TTS-* 2>/dev/null || true   # natural voice
-  rm -rf "${TMPDIR:-/tmp}"/jarvis-* 2>/dev/null || true
-  lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-  [[ -x "$lsregister" ]] && "$lsregister" -u "$APP" >/dev/null 2>&1 || true
-  echo "  ✓ removed: the app, settings, memory, voiceprint, face data, models, logs, paired devices,"
-  echo "    signing identity, permissions, saved key and JARVIS's Claude Code history."
-  echo "    (Claude Code itself and your Claude sign-in are separate and were left alone. On a paired"
-  echo "    iPhone or iPad, remove the JARVIS profile in Settings › General › VPN & Device Management.)"
+  rm -rf "$HOME/.cache/huggingface/hub/"models--mlx-community--Qwen3-TTS-* 2>/dev/null || true
+  rm -rf "$HOME/.cache/huggingface/hub/"models--kyutai--pocket-tts* 2>/dev/null || true
+  find "$HOME/.claude/projects" -maxdepth 1 -type d -name "*JARVIS-brain-workspace*" -exec rm -rf {} + 2>/dev/null || true
+  while security delete-generic-password -s "JARVIS Anthropic API Key" >/dev/null 2>&1; do :; done
+  echo "  ✓ cleaned up"
+}
+
+if [[ $FRESH == 1 ]]; then
+  echo "▸ Fresh install: removing JARVIS and everything it stored on this Mac…"
+  quit_jarvis
+  rm -rf "$APP" "$HOME/Applications/JARVIS.app"
+  remove_v2_leftovers
+  rm -rf "$SUPPORT" "$HOME/Library/Logs/JARVIS"                       # settings, memory, timers, logs, signing identity
+  for id in com.jarvisassistant.jarvis com.jarvis.assistant; do
+    rm -rf "$HOME/Library/Caches/$id" "$HOME/Library/HTTPStorages/$id" "$HOME/Library/HTTPStorages/$id.binarycookies" \
+           "$HOME/Library/Saved Application State/$id.savedState" "$HOME/Library/WebKit/$id"
+    defaults delete "$id" >/dev/null 2>&1 || true
+    rm -f "$HOME/Library/Preferences/$id.plist"
+    tccutil reset All "$id" >/dev/null 2>&1 || true                   # every permission, asked afresh
+  done
+  while security delete-generic-password -s "JARVIS Gemini API Key" >/dev/null 2>&1; do :; done
+  # JARVIS's conversations as Claude Code recorded them (only JARVIS's own folder; your other projects stay)
+  find "$HOME/.claude/projects" -maxdepth 1 -type d -name "*JARVIS-Brain*" -exec rm -rf {} + 2>/dev/null || true
+  echo "  ✓ removed: the app, settings, memory, timers, logs, saved Gemini key, signing identity, permissions"
+  echo "    and JARVIS's Claude Code history. (Claude Code itself and your Claude sign-in were left alone.)"
 fi
 
 echo "▸ Installing to /Applications…"
-osascript -e 'tell application "JARVIS" to quit' >/dev/null 2>&1 || true
-pkill -f "JARVIS.app/Contents/MacOS" >/dev/null 2>&1 || true
+quit_jarvis
+remove_v2_leftovers
 rm -rf "$APP"
 ditto "$TMP/x/JARVIS.app" "$APP"
 xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+mkdir -p "$SUPPORT"
 
 # ── a stable signing identity, created once on this Mac ───────────────────────────────────
 make_identity() {
@@ -151,7 +163,7 @@ else
   xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
 fi
 
-VER="$(find "$APP/Contents" -path '*/jarvis/_version.txt' -print -quit 2>/dev/null | xargs cat 2>/dev/null || true)"
-echo "✓ Installed JARVIS ${VER:-(version unknown)}. Opening it…"
-echo "  (check it any time: the JARVIS menu-bar icon shows the version at the top)"
+VER="$(defaults read "$APP/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || echo "?")"
+echo "✓ Installed JARVIS $VER. Opening it…"
+echo "  JARVIS lives in the menu bar (the waveform icon). Settings opens on first launch."
 open "$APP"

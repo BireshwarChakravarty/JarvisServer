@@ -1,18 +1,7 @@
-.venv/
-__pycache__/
-*.pyc
-.pytest_cache/
-.env
-*.egg-info/
+.build/
 build/
 dist/
-# runtime data lives in ~/.jarvis, but just in case:
-data/
-*.db
+*.xcodeproj/
+.swiftpm/
+.DS_Store
 *.log
-models/
-
-# written by the Mac build: the commit the app was built from
-jarvis/_build.txt
-
-jarvis/_version.txt
