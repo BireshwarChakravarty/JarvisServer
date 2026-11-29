@@ -134,11 +134,15 @@ enum SelfTest {
 
     static func weather() async {
         let kit = ToolKit(memory: Memory(url: tempDir().appendingPathComponent("m2.json")), timers: Timers())
-        for attempt in 0..<2 {
+        for attempt in 0..<3 {
             let (text, err) = await kit.run("get_weather", ["place": "Kolkata", "when": "now"], caller: .local)
             if !err && text.contains("°C") { record("weather", .pass, text); return }
-            if attempt == 1 { record("weather", .fail, text) }
-            await sleep(2)
+            if attempt == 2 {
+                // the free service being unreachable isn't JARVIS's fault; a reply he can't read is
+                let outage = ["timed out", "offline", "network", "answered 5", "answered 429", "could not connect"].contains { text.lowercased().contains($0) }
+                record("weather", outage ? .warn : .fail, outage ? "the weather service didn't answer: \(text)" : text)
+            }
+            await sleep(3)
         }
     }
 
