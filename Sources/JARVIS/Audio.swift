@@ -20,6 +20,9 @@ final class AudioEngine {
     var onMic: ((AVAudioPCMBuffer) -> Void)?
     /// Microphone loudness (0…1, smoothed) for the menu bar and for noticing speech.
     private(set) var micLevel: Float = 0
+    /// When the microphone last heard something louder than the room's background noise.
+    private(set) var lastVoiceAt = Date.distantPast
+    private var noiseFloor: Float = 0.01
     /// Loudness of what he is saying, for the HUD.
     private(set) var outLevel: Float = 0
 
@@ -145,6 +148,9 @@ final class AudioEngine {
             for i in 0..<n { sum += p[i] * p[i] }
             let rms = n > 0 ? sqrt(sum / Float(n)) : 0
             micLevel = micLevel * 0.6 + min(1, rms * 8) * 0.4
+            // voice or not, against a slowly learnt noise floor (so a fan or traffic isn't "speech")
+            noiseFloor = rms < noiseFloor ? noiseFloor * 0.9 + rms * 0.1 : noiseFloor * 0.998 + rms * 0.002
+            if rms > max(0.006, noiseFloor * 2.5) { lastVoiceAt = Date() }
         }
         guard let out = convertMic(mono) else { return }
         onMic?(out)

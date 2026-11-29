@@ -33,6 +33,18 @@ final class WakeWordTests: XCTestCase {
         XCTAssertTrue(e.isDone(text: "what's the weather", silentFor: 1.2, turnLength: 3))
     }
 
+    func testDoesNotCutOffWhileTheSpeakerIsStillTalking() {
+        let e = EndOfTurn()
+        // the text paused (the recogniser lagging) but the microphone still hears speech: keep listening
+        XCTAssertFalse(e.isDone(text: "tell me something", audioQuiet: 0.1, textQuiet: 1.2, turnLength: 3))
+        // the room went quiet but the words only just changed: let the recogniser catch up
+        XCTAssertFalse(e.isDone(text: "tell me something interesting", audioQuiet: 1.5, textQuiet: 0.2, turnLength: 4))
+        // quiet room, settled words: done
+        XCTAssertTrue(e.isDone(text: "tell me something interesting", audioQuiet: 1.0, textQuiet: 0.8, turnLength: 4))
+        // a noisy room that never goes quiet still ends once the words stop for long enough
+        XCTAssertTrue(e.isDone(text: "what's the weather", audioQuiet: 0, textQuiet: 2.6, turnLength: 5))
+    }
+
     func testAnswers() {
         XCTAssertEqual(Answer.parse("Yes, go ahead"), .yes)
         XCTAssertEqual(Answer.parse("no, don't"), .no)

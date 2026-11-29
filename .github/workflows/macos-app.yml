@@ -101,7 +101,6 @@ jobs:
 
       # The whole app, as a user would use it: say "Jarvis, what time is it?" out loud and he answers.
       - name: The app hears its name and answers (on-device voice, virtual loopback)
-        continue-on-error: true
         timeout-minutes: 6
         run: |
           LOG="$HOME/Library/Logs/JARVIS/jarvis.log"
@@ -132,10 +131,13 @@ jobs:
           sleep 10
           echo "---- log ----"; cat "$LOG"
           osascript -e 'tell application id "com.jarvisassistant.jarvis" to quit' || true
-          grep -q "\[heard\].*time" "$LOG" && echo "heard the time request and answered it ✓"
-          grep -q "\[heard\].*interesting" "$LOG" && echo "heard the second request ✓"
-          grep -q "\[brain\] answer (ok): Certainly" "$LOG" && echo "the brain answered (streamed) ✓"
-          test "$(grep -c "\[state\] Speaking" "$LOG")" -ge 2 && echo "spoke both answers ✓"
+          ok=1
+          check() { if eval "$2"; then echo "✓ $1"; else echo "✗ $1"; ok=0; fi; }
+          check "heard the time request" 'grep -q "\[heard\].*time" "$LOG"'
+          check "heard the whole second request, not cut off" 'grep -q "\[heard\].*something interesting" "$LOG"'
+          check "the brain answered (streamed)" 'grep -q "\[brain\] answer (ok): Certainly" "$LOG"'
+          check "spoke both answers" 'test "$(grep -c "\[state\] Speaking" "$LOG")" -ge 2'
+          [ $ok = 1 ]
 
       - name: Launch test (the app starts, stays up, and quits when asked)
         run: |
