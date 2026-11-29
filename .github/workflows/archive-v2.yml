@@ -1,0 +1,75 @@
+name: Archive JARVIS 2
+
+# Keeps the last working JARVIS 2 (the Python app, release 2.0.39, commit d705b77) as its own
+# release, "jarvis-v2-final": the app built from that exact commit, a DMG, and an installer that
+# installs it. It is never marked "latest", so it never replaces JARVIS 3.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/eager-newton-yifemd]
+    paths: [".github/workflows/archive-v2.yml"]
+
+permissions:
+  contents: write
+
+env:
+  V2_COMMIT: d705b77096304a315fb883a91319db357378a267
+  TAG: jarvis-v2-final
+
+jobs:
+  archive:
+    runs-on: macos-15          # what JARVIS 2 was built and tested on
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.V2_COMMIT }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Briefcase (as JARVIS 2 did)
+        run: python -m pip install --upgrade pip "briefcase==0.4.7"
+
+      - name: Stamp the release number
+        run: |
+          V="$(scripts/version.sh)"
+          echo "$V" > jarvis/_version.txt
+          echo "${V2_COMMIT::7}" > jarvis/_build.txt
+          sed -i '' "s/^version = \"[0-9.]*\"/version = \"$V\"/" pyproject.toml
+          echo "V2_VERSION=$V" >> "$GITHUB_ENV"
+          echo "JARVIS 2 release $V (commit ${V2_COMMIT::7})"
+
+      - name: Build JARVIS 2
+        run: |
+          briefcase create macOS app --no-input
+          briefcase build macOS app --no-input
+
+      - name: Package (DMG, zip, installer)
+        run: |
+          APP=$(ls -d build/jarvis/macos/app/*.app | head -1)
+          briefcase package macOS app --adhoc-sign -p dmg --no-input
+          mkdir -p archive
+          ditto -c -k --keepParent "$APP" archive/JARVIS-macOS-AppleSilicon.zip
+          mv "$(ls dist/*.dmg | head -1)" archive/JARVIS-2-macOS-AppleSilicon.dmg
+          # JARVIS 2's own installer, pointed at this archive instead of the latest release
+          sed 's#releases/download/jarvis-latest/#releases/download/jarvis-v2-final/#' scripts/install-app.sh > archive/install-v2.sh
+          grep -q "jarvis-v2-final" archive/install-v2.sh
+          shasum -a 256 archive/* | tee archive/SHA256SUMS.txt
+          du -sh archive/*
+
+      - name: Publish the archive release (never "latest")
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="The last working JARVIS 2 (the Python app), release $V2_VERSION, built from commit ${V2_COMMIT::7}, kept for reference after JARVIS 3 was rebuilt from scratch. Install with: curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/jarvis-v2-final/install-v2.sh | bash  — note this replaces JARVIS 3 in /Applications (they share a name and identity). The source code is attached to this release by GitHub."
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --title "JARVIS $V2_VERSION (JARVIS 2, archived)" --notes "$NOTES" --latest=false
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" archive/* --clobber
+          else
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$V2_COMMIT" --title "JARVIS $V2_VERSION (JARVIS 2, archived)" \
+              --notes "$NOTES" --latest=false archive/*
+          fi
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY"
