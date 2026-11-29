@@ -266,7 +266,8 @@ final class LegacyTranscriber: NSObject, Transcriber {
         finishingTask = task
         task = nil
         r?.endAudio()
-        begin()
+        // the recogniser runs one request at a time: starting the next now would cancel this one
+        // before it delivers its last words, so the next begins once this one has finished
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in self?.completeFinish(gen, nil) }
     }
 
@@ -278,6 +279,7 @@ final class LegacyTranscriber: NSObject, Transcriber {
         DispatchQueue.main.async { [weak self] in
             self?.finishingTask?.cancel()
             self?.finishingTask = nil
+            self?.begin()
             f.done(text)
         }
     }
