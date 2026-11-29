@@ -21,6 +21,11 @@ final class Conductor {
     let memory = Memory(url: AppInfo.support.appendingPathComponent("memory.json"))
     let timers = Timers()
     let brain = Brain()
+    let history = History(url: AppInfo.support.appendingPathComponent("history.jsonl"))
+    /// In a Gemini conversation: "listening", "speaking" or "thinking".
+    private(set) var liveState = "listening"
+    /// Something to show as a banner (title, message).
+    var onAlert: ((String, String) -> Void)?
     lazy var tools = ToolKit(memory: memory, timers: timers)
     lazy var voice = LocalVoice(audio: audio)
     private var ears: Transcriber?
@@ -60,7 +65,10 @@ final class Conductor {
     func start() {
         brain.instructions = { [weak self] in self?.brainInstructions() ?? "" }
         tools.confirm = { [weak self] q in await self?.confirm(q) ?? false }
-        timers.onFire = { [weak self] text in self?.announce(text) }
+        timers.onFire = { [weak self] text in
+            self?.onAlert?("Timer", text)
+            self?.announce(text)
+        }
         voice.onFinished = { [weak self] in self?.finishedSpeaking() }
         audio.onPlaybackIdle = { [weak self] in self?.voice.checkFinished() }
 
@@ -76,6 +84,7 @@ final class Conductor {
             guard let self else { return }
             if !granted {
                 self.problem = "JARVIS needs the microphone. Allow it in System Settings › Privacy & Security › Microphone."
+                self.onAlert?("Microphone", "JARVIS can't hear you: allow the microphone in System Settings.")
                 self.phase = .unavailable
                 return
             }
@@ -202,6 +211,8 @@ final class Conductor {
         case .listening:
             lastTextAt = Date()
             if u != lastLogged { lastLogged = u; Log.info("ears", "\(final ? "final" : "partial"): \(u)") }
+            lastHeard = currentCommand
+            changed()
         case .speaking:
             // talking over him: "stop" ends it; anything longer is a new request
             guard audio.echoCancelling else { return }
@@ -245,7 +256,7 @@ final class Conductor {
         if wantsLive {
             startLive()
         } else {
-            audio.chime()
+            audio.cue(.wake)
             beginListening(followUp: false, keep: true)
         }
     }
@@ -316,10 +327,11 @@ final class Conductor {
     // MARK: on-device conversation
 
     /// Handles a request on-device: instant answers here, everything else through the brain.
-    func submit(_ raw: String) {
+    func submit(_ raw: String, via: String = "local") {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         lastHeard = text
+        lastSaid = ""
         Log.info("heard", text)
         requestID += 1
         let id = requestID
@@ -327,18 +339,25 @@ final class Conductor {
 
         if Answer.isGoodbye(text) {
             phase = .speaking
-            say(["Very good, \(Settings.shared.address).", "Of course.", "I'll be here."].randomElement()!, then: .idle)
+            let bye = ["Very good, \(Settings.shared.address).", "Of course.", "I'll be here."].randomElement()!
+            history.add(.init(you: text, jarvis: bye, via: via))
+            say(bye, then: .idle)
             return
         }
         if let q = QuickIntent.parse(text) {
             phase = .thinking
             Task {
                 let answer = await quick(q)
-                await MainActor.run { if id == self.requestID { self.say(answer) } }
+                await MainActor.run {
+                    guard id == self.requestID else { return }
+                    self.history.add(.init(you: text, jarvis: answer, via: via))
+                    self.say(answer)
+                }
             }
             return
         }
         phase = .thinking
+        audio.cue(.thinking)
         var chunker = SentenceChunker()
         var spoke = false
         var full = ""
@@ -351,6 +370,8 @@ final class Conductor {
         brain.ask(text, onDelta: { [weak self] delta in
             guard let self, id == self.requestID else { return }
             full += delta
+            self.lastSaid = SpeechText.clean(full)
+            self.changed()
             for piece in chunker.add(delta) {
                 spoke = true
                 if self.phase != .confirming { self.phase = .speaking }
@@ -363,9 +384,10 @@ final class Conductor {
             } else if let rest = chunker.finish() {
                 self.voice.speak(rest)
             }
-            self.lastSaid = full.isEmpty ? answer : full
+            self.lastSaid = SpeechText.clean(full.isEmpty ? answer : full)
+            self.history.add(.init(you: text, jarvis: self.lastSaid, via: via))
             self.changed()
-            if isError { Log.warn("brain", answer) }
+            if isError { Log.warn("brain", answer); self.audio.cue(.error) }
             if !self.voice.isSpeaking { self.finishedSpeaking() }
         })
     }
@@ -411,10 +433,16 @@ final class Conductor {
         ringLock.lock()
         let prebuffer = ring
         ringLock.unlock()
-        audio.chime()
+        audio.cue(.wake)
+        lastHeard = ""
+        lastSaid = ""
+        liveState = "listening"
         let c = LiveConversation(audio: audio, tools: tools, brain: brain, instructions: liveInstructions())
         c.onHeard = { [weak self] t in self?.lastHeard = t; self?.changed() }
         c.onSaid = { [weak self] t in self?.lastSaid = t; self?.changed() }
+        c.onSaying = { [weak self] t in self?.lastSaid = t; self?.changed() }
+        c.onState = { [weak self] st in self?.liveState = st; self?.changed() }
+        c.onTurn = { [weak self] heard, said in self?.history.add(.init(you: heard, jarvis: said, via: "voice")) }
         c.onEnd = { [weak self] how in self?.liveEnded(how) }
         ringLock.lock(); live = c; ringLock.unlock()
         phase = .live
@@ -425,12 +453,14 @@ final class Conductor {
         ringLock.lock(); live = nil; ringLock.unlock()
         switch how {
         case .finished:
-            audio.chime(up: false)
+            audio.cue(.done)
             phase = .idle
             resetHearing()
         case .failed(let f, let why), .unavailable(let f, let why):
             Log.warn("live", "Gemini unavailable (\(f)): \(why)")
             problem = why
+            audio.cue(.error)
+            onAlert?("Gemini", why)
             switch f {
             case .badKey: liveBlockedUntil = Date().addingTimeInterval(3600)
             case .quota: liveBlockedUntil = Date().addingTimeInterval(1800)
@@ -506,12 +536,37 @@ final class Conductor {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.live?.send(text: text) }
             return
         }
-        submit(text)
+        submit(text, via: "typed")
     }
 
     /// The menu's "Talk to JARVIS": as if his name had been said.
     func talk() {
-        if wantsLive { startLive() } else { audio.chime(); beginListening(followUp: false) }
+        if wantsLive { startLive() } else { audio.cue(.wake); beginListening(followUp: false) }
+    }
+
+    /// The talk shortcut: talk, or stop him if he's speaking, or end a conversation.
+    func hotkey() {
+        switch phase {
+        case .speaking: voice.stop(); requestID += 1; beginListening(followUp: true)
+        case .live: live?.finish(.finished)
+        case .listening, .confirming, .thinking: break
+        case .paused, .unavailable, .starting: break
+        case .idle: talk()
+        }
+    }
+
+    // MARK: for the HUD
+
+    var isActive: Bool { [.listening, .thinking, .speaking, .live, .confirming].contains(phase) }
+    var hearingReady: Bool { ears != nil }
+    var voiceName: String { wantsLive ? "Gemini Live (\(Settings.shared.voice))" : "on-device" }
+
+    /// "Good evening, sir." at start-up.
+    func greet() {
+        guard phase == .idle else { return }
+        let h = Calendar.current.component(.hour, from: Date())
+        let part = h < 5 ? "evening" : (h < 12 ? "morning" : (h < 17 ? "afternoon" : "evening"))
+        say("Good \(part), \(Settings.shared.address). All systems are online.", then: .idle)
     }
 
     // MARK: instructions

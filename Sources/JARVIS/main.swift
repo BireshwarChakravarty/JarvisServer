@@ -12,8 +12,12 @@ if arguments.contains("--version") { print(AppInfo.version); exit(0) }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let conductor = Conductor()
+    let hud = HUDModel()
+    var windows: HUDWindows!
     var menuBar: MenuBar?
     var settings: SettingsWindow?
+    let hotkey = Hotkey()
+    private var wasActive = false
 
     func applicationDidFinishLaunching(_ note: Notification) {
         // only one JARVIS at a time: they'd share the microphone and the tool bridge
@@ -25,14 +29,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         Log.info("app", "JARVIS \(AppInfo.version) (\(AppInfo.build)) starting on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
-        settings = SettingsWindow(conductor: conductor)
-        menuBar = MenuBar(conductor: conductor) { [weak self] in self?.settings?.show() }
-        conductor.onChange = { [weak self] in self?.menuBar?.refresh() }
+        windows = HUDWindows(model: hud, history: conductor.history)
+        settings = SettingsWindow(conductor: conductor, hud: hud) { [weak self] in self?.applyLook() }
+        menuBar = MenuBar(conductor: conductor, hud: hud, windows: windows) { [weak self] in self?.settings?.show() }
+
+        hud.levels = { [weak conductor] in (conductor?.audio.micLevel ?? 0, conductor?.audio.outLevel ?? 0) }
+        hud.weatherSource = { [weak conductor] in await conductor?.tools.weatherCompact() }
+        hud.timerSource = { [weak conductor] in
+            (conductor?.timers.items ?? []).map { HUDModel.TimerLine(id: $0.id, label: $0.label, fireAt: $0.fireAt, isAlarm: $0.isAlarm) }
+        }
+        conductor.onChange = { [weak self] in self?.sync() }
+        conductor.onAlert = { [weak self] title, message in self?.windows.showBanner(title: title, message: message) }
+        Hotkey.handler = { [weak self] in self?.conductor.hotkey() }
+        applyLook()
         conductor.start()
+        sync()
+
+        if CommandLine.arguments.contains("--show-hud") { windows.showHUD() }
         if !UserDefaults.standard.bool(forKey: "welcomed") {
             UserDefaults.standard.set(true, forKey: "welcomed")
             settings?.show()
         }
+        let c = conductor
+        windows.boot(checks: [
+            ("Audio", { c.audio.running ? (c.audio.echoCancelling ? "online, echo cancellation on" : "online") : "waiting for the microphone" }),
+            ("Hearing", { c.hearingReady ? "online" : "starting" }),
+            ("Brain", {
+                switch c.brain.status {
+                case .ready: return "Claude Code ready"
+                case .notInstalled: return "Claude Code not installed"
+                case .signedOut: return "Claude Code needs signing in"
+                case .failed: return "Claude Code didn't start"
+                case .starting: return "starting"
+                }
+            }),
+            ("Voice", { c.voiceName }),
+        ], greet: { [weak c] in c?.greet() })
+    }
+
+    /// Theme, shortcut and other look settings, applied now.
+    func applyLook() {
+        hud.theme = Theme.named(Settings.shared.theme)
+        if Settings.shared.hotkey { hotkey.register() } else { hotkey.unregister() }
+    }
+
+    /// The conductor changed: refresh the menu bar and the HUD.
+    func sync() {
+        menuBar?.refresh()
+        let c = conductor
+        hud.state = c.phase == .live ? (c.liveState == "speaking" ? "Speaking" : (c.liveState == "thinking" ? "Thinking" : "In conversation")) : c.phase.rawValue
+        hud.heard = c.lastHeard
+        hud.said = c.lastSaid
+        hud.problem = c.problem
+        switch c.phase {
+        case .idle, .starting: hud.phase = .idle
+        case .listening, .confirming: hud.phase = .listening
+        case .thinking: hud.phase = .thinking
+        case .speaking: hud.phase = .speaking
+        case .live: hud.phase = c.liveState == "speaking" ? .speaking : (c.liveState == "thinking" ? .thinking : .listening)
+        case .paused: hud.phase = .off
+        case .unavailable: hud.phase = .problem
+        }
+        let active = c.isActive
+        if active != wasActive { wasActive = active; windows.phaseChanged(active: active) }
     }
 
     func applicationWillTerminate(_ note: Notification) {

@@ -268,19 +268,34 @@ final class AudioEngine {
         playConverters.removeAll()
     }
 
-    /// A short two-note chime: "I'm listening".
-    func chime(up: Bool = true) {
+    enum Cue { case wake, done, thinking, error }
+
+    /// Interface sounds (Settings › General can turn them off).
+    func cue(_ c: Cue) {
+        guard Settings.shared.sounds else { return }
+        switch c {
+        case .wake: tones([880, 1320], length: 0.09, volume: 0.18)
+        case .done: tones([1320, 880], length: 0.08, volume: 0.12)
+        case .thinking: tones([660], length: 0.05, volume: 0.07)
+        case .error: tones([440, 330], length: 0.14, volume: 0.15)
+        }
+    }
+
+    /// Kept for callers that just want the listening chime.
+    func chime(up: Bool = true) { cue(up ? .wake : .done) }
+
+    private func tones(_ notes: [Double], length: Double, volume: Double) {
         let sr = AudioEngine.playRate
-        let notes: [Double] = up ? [880, 1320] : [1320, 880]
-        let noteLen = Int(sr * 0.09)
-        guard let buf = AVAudioPCMBuffer(pcmFormat: playFormat, frameCapacity: AVAudioFrameCount(noteLen * 2)) else { return }
-        buf.frameLength = AVAudioFrameCount(noteLen * 2)
+        let noteLen = Int(sr * length)
+        let total = noteLen * notes.count
+        guard total > 0, let buf = AVAudioPCMBuffer(pcmFormat: playFormat, frameCapacity: AVAudioFrameCount(total)) else { return }
+        buf.frameLength = AVAudioFrameCount(total)
         let p = buf.floatChannelData![0]
         for (k, f) in notes.enumerated() {
             for i in 0..<noteLen {
                 let t = Double(i) / sr
                 let env = min(1, Double(i) / 200) * max(0, 1 - Double(i) / Double(noteLen))
-                p[k * noteLen + i] = Float(sin(2 * .pi * f * t) * 0.18 * env)
+                p[k * noteLen + i] = Float(sin(2 * .pi * f * t) * volume * env)
             }
         }
         play(buffer: buf)

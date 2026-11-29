@@ -121,3 +121,25 @@ public enum News {
 extension Array {
     subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
+
+public extension Weather {
+    struct Compact: Equatable, Sendable {
+        public let temperature: Int
+        public let summary: String
+        public let high: Int
+        public let low: Int
+        public let rainChance: Int
+        public let isDay: Bool
+    }
+
+    /// The few numbers the HUD's weather panel shows.
+    static func compact(from data: Data) -> Compact? {
+        guard let j = JSON.parse(data), let cur = j["current"], let t = cur["temperature_2m"]?.double else { return nil }
+        let d = j["daily"]
+        return Compact(temperature: Int(t.rounded()), summary: describe(code: cur["weather_code"]?.int ?? -1),
+                       high: Int((d?["temperature_2m_max"]?[0]?.double ?? t).rounded()),
+                       low: Int((d?["temperature_2m_min"]?[0]?.double ?? t).rounded()),
+                       rainChance: d?["precipitation_probability_max"]?[0]?.int ?? 0,
+                       isDay: (cur["is_day"]?.int ?? 1) == 1)
+    }
+}

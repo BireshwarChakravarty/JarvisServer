@@ -16,6 +16,10 @@ final class LiveConversation {
     var onHeard: ((String) -> Void)?
     var onSaid: ((String) -> Void)?
     var onState: ((String) -> Void)?
+    /// His words so far in the current reply (live captions).
+    var onSaying: ((String) -> Void)?
+    /// A finished exchange (what was heard, what he said), for the history.
+    var onTurn: ((String, String) -> Void)?
     /// Every tool Gemini calls (for the log and the self-test).
     var onToolCall: ((String) -> Void)?
 
@@ -176,8 +180,9 @@ final class LiveConversation {
             modelSpeaking = false
             lastActivity = Date()
             if !said.isEmpty { onSaid?(said); Log.info("live", "said: \(said.prefix(200))") }
-            said = ""
             if !heard.isEmpty { Log.info("live", "heard: \(heard.prefix(200))") }
+            if !said.isEmpty || !heard.isEmpty { onTurn?(heard, said) }
+            said = ""
             heard = ""
             onState?("listening")
         case .inputTranscript(let t):
@@ -186,6 +191,7 @@ final class LiveConversation {
             onHeard?(heard)
         case .outputTranscript(let t):
             said += t
+            onSaying?(said)
         case .toolCall(let calls):
             for c in calls { run(c) }
         case .toolCallCancellation(let ids):

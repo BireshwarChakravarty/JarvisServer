@@ -5,10 +5,14 @@ import JarvisCore
 final class MenuBar: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let conductor: Conductor
+    private let hud: HUDModel
+    private let windows: HUDWindows
     private let openSettings: () -> Void
 
-    init(conductor: Conductor, openSettings: @escaping () -> Void) {
+    init(conductor: Conductor, hud: HUDModel, windows: HUDWindows, openSettings: @escaping () -> Void) {
         self.conductor = conductor
+        self.hud = hud
+        self.windows = windows
         self.openSettings = openSettings
         super.init()
         let menu = NSMenu()
@@ -46,7 +50,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
         if !conductor.lastHeard.isEmpty { addNote(menu, "You: " + conductor.lastHeard) }
         if !conductor.lastSaid.isEmpty { addNote(menu, "JARVIS: " + conductor.lastSaid) }
         menu.addItem(.separator())
-        add(menu, "Talk to JARVIS", #selector(talk), "j")
+        add(menu, "Talk to JARVIS" + (Settings.shared.hotkey ? "   ⌥Space" : ""), #selector(talk), "j")
         add(menu, "Type a Request…", #selector(type), "t")
         let listening = add(menu, "Listen for “Jarvis”", #selector(toggleListening), "")
         listening.state = Settings.shared.listening ? .on : .off
@@ -63,6 +67,23 @@ final class MenuBar: NSObject, NSMenuDelegate {
         let voice = NSMenuItem(title: "Voice", action: nil, keyEquivalent: "")
         voice.submenu = voiceMenu
         menu.addItem(voice)
+
+        menu.addItem(.separator())
+        add(menu, windows.hudVisible ? "Hide HUD" : "Open HUD", #selector(toggleHUD), "d")
+        let mini = add(menu, "Mini Panel", #selector(toggleMini), "")
+        mini.state = windows.miniVisible ? .on : .off
+        let themeMenu = NSMenu()
+        for t in Theme.all {
+            let i = NSMenuItem(title: t.name, action: #selector(pickTheme(_:)), keyEquivalent: "")
+            i.target = self
+            i.representedObject = t.id
+            i.state = hud.theme.id == t.id ? .on : .off
+            themeMenu.addItem(i)
+        }
+        let theme = NSMenuItem(title: "Theme", action: nil, keyEquivalent: "")
+        theme.submenu = themeMenu
+        menu.addItem(theme)
+        add(menu, "History…", #selector(showHistory), "y")
 
         menu.addItem(.separator())
         add(menu, "Settings…", #selector(settings), ",")
@@ -88,6 +109,13 @@ final class MenuBar: NSObject, NSMenuDelegate {
     }
 
     @objc private func talk() { conductor.talk() }
+    @objc private func toggleHUD() { windows.toggleHUD() }
+    @objc private func toggleMini() { windows.toggleMini() }
+    @objc private func showHistory() { windows.showHistory() }
+    @objc private func pickTheme(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        hud.setTheme(Theme.named(id))
+    }
 
     @objc private func type() {
         let alert = NSAlert()

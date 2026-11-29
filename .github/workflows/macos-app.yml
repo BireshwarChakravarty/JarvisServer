@@ -82,7 +82,7 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          dist/JARVIS.app/Contents/MacOS/JARVIS --selftest --report "$RUNNER_TEMP/selftest.json"
+          dist/JARVIS.app/Contents/MacOS/JARVIS --selftest --report "$RUNNER_TEMP/selftest.json" --snapshots "$RUNNER_TEMP/snapshots"
 
       # A virtual sound card: what the Mac plays comes back in as its microphone. Tests the real
       # capture path (voice processing, conversion, recognition) and echo cancellation.
@@ -146,8 +146,9 @@ jobs:
 
       - name: Launch test (the app starts, stays up, and quits when asked)
         run: |
-          open dist/JARVIS.app
+          open dist/JARVIS.app --args --show-hud
           sleep 12
+          screencapture -x "$RUNNER_TEMP/snapshots/live-screen.png" || echo "(no screenshot permission here)"
           pgrep -f "JARVIS.app/Contents/MacOS/JARVIS" && echo "running ✓"
           cat "$HOME/Library/Logs/JARVIS/jarvis.log" | tail -n 40
           grep -q "starting on macOS" "$HOME/Library/Logs/JARVIS/jarvis.log"
@@ -165,6 +166,13 @@ jobs:
             dist/SHA256SUMS.txt
             ${{ runner.temp }}/selftest.json
             ~/Library/Logs/JARVIS/jarvis.log
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hud-snapshots
+          path: ${{ runner.temp }}/snapshots
           if-no-files-found: ignore
 
       # Every push is built and tested; only a commit that says [release] (or a manual run that asks)

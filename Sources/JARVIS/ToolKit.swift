@@ -144,6 +144,22 @@ final class ToolKit {
         return report
     }
 
+    /// The HUD's weather panel: the home city's weather now.
+    func weatherCompact() async -> Weather.Compact? {
+        let name = Settings.shared.homeCity
+        do {
+            let p: Weather.Place
+            if let cached = placeCache[name.lowercased()] { p = cached } else {
+                guard let found = Weather.place(from: try await fetch(Weather.geocodeURL(name))) else { return nil }
+                placeCache[name.lowercased()] = found
+                p = found
+            }
+            return Weather.compact(from: try await fetch(Weather.forecastURL(lat: p.lat, lon: p.lon)))
+        } catch {
+            return nil
+        }
+    }
+
     func news(topic: String?, count: Int) async throws -> String {
         let data = try await fetch(News.url(topic: topic, region: Settings.shared.newsRegion))
         let items = News.headlines(from: String(decoding: data, as: UTF8.self), count: max(1, min(count, 10)))

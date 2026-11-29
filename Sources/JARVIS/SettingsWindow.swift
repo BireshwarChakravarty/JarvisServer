@@ -10,12 +10,18 @@ import SwiftUI
 final class SettingsWindow {
     private var window: NSWindow?
     private let conductor: Conductor
+    private let hud: HUDModel
+    private let onLook: () -> Void
 
-    init(conductor: Conductor) { self.conductor = conductor }
+    init(conductor: Conductor, hud: HUDModel, onLook: @escaping () -> Void) {
+        self.conductor = conductor
+        self.hud = hud
+        self.onLook = onLook
+    }
 
     func show() {
         if window == nil {
-            let host = NSHostingController(rootView: SettingsView(conductor: conductor))
+            let host = NSHostingController(rootView: SettingsView(conductor: conductor, hud: hud, onLook: onLook))
             let w = NSWindow(contentViewController: host)
             w.title = "JARVIS Settings"
             w.styleMask = [.titled, .closable, .miniaturizable]
@@ -46,6 +52,11 @@ final class SettingsModel: ObservableObject {
     @Published var testing = false
     @Published var loginItem = SMAppService.mainApp.status == .enabled
     @Published var perms: [String: Bool] = [:]
+    @Published var theme = Settings.shared.theme
+    @Published var popUp = Settings.shared.popUp
+    @Published var hotkey = Settings.shared.hotkey
+    @Published var sounds = Settings.shared.sounds
+    @Published var boot = Settings.shared.bootSequence
 
     func refreshPermissions() {
         perms = [
@@ -60,6 +71,8 @@ final class SettingsModel: ObservableObject {
 
 struct SettingsView: View {
     let conductor: Conductor
+    let hud: HUDModel
+    let onLook: () -> Void
     @StateObject private var m = SettingsModel()
 
     var body: some View {
@@ -67,6 +80,7 @@ struct SettingsView: View {
             voiceTab.tabItem { Label("Voice", systemImage: "waveform") }
             brainTab.tabItem { Label("Brain", systemImage: "brain") }
             permissionsTab.tabItem { Label("Permissions", systemImage: "lock.shield") }
+            lookTab.tabItem { Label("Look", systemImage: "circle.hexagongrid") }
             generalTab.tabItem { Label("General", systemImage: "gearshape") }
         }
         .padding(12)
@@ -239,6 +253,33 @@ struct SettingsView: View {
 
     private func openPrivacy(_ pane: String) {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(url) }
+    }
+
+    // MARK: look
+
+    private var lookTab: some View {
+        Form {
+            Section("Theme") {
+                Picker("Theme", selection: Binding(get: { m.theme }, set: { m.theme = $0; hud.setTheme(Theme.named($0)) })) {
+                    ForEach(Theme.all) { Text($0.name).tag($0.id) }
+                }
+                .pickerStyle(.segmented)
+                CoreView(theme: Theme.named(m.theme), phase: .speaking, levels: { (0.4, 0.5) })
+                    .frame(height: 160)
+                    .frame(maxWidth: .infinity)
+                    .background(Theme.named(m.theme).background)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            Section("HUD") {
+                Toggle("Pop up when you say “Jarvis”", isOn: Binding(get: { m.popUp }, set: { m.popUp = $0; Settings.shared.popUp = $0 }))
+                Toggle("Talk shortcut: ⌥Space", isOn: Binding(get: { m.hotkey }, set: { m.hotkey = $0; Settings.shared.hotkey = $0; onLook() }))
+                Toggle("Interface sounds", isOn: Binding(get: { m.sounds }, set: { m.sounds = $0; Settings.shared.sounds = $0 }))
+                Toggle("Start-up sequence and greeting", isOn: Binding(get: { m.boot }, set: { m.boot = $0; Settings.shared.bootSequence = $0 }))
+                Text("Open the full HUD or the mini panel from the menu bar. ⌥Space talks to JARVIS, stops him while he speaks, and ends a Gemini conversation.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
     }
 
     // MARK: general

@@ -111,6 +111,12 @@ final class Settings {
     var localVoiceID: String { get { d.string(forKey: "localVoiceID") ?? "" } set { d.set(newValue, forKey: "localVoiceID") } }
     var listening: Bool { get { d.object(forKey: "listening") as? Bool ?? true } set { d.set(newValue, forKey: "listening") } }
     var claudePath: String { get { d.string(forKey: "claudePath") ?? "" } set { d.set(newValue, forKey: "claudePath") } }
+    // the look (3.1)
+    var theme: String { get { d.string(forKey: "theme") ?? "dotmatrix" } set { d.set(newValue, forKey: "theme") } }
+    var popUp: Bool { get { d.object(forKey: "popUp") as? Bool ?? true } set { d.set(newValue, forKey: "popUp") } }
+    var hotkey: Bool { get { d.object(forKey: "hotkey") as? Bool ?? true } set { d.set(newValue, forKey: "hotkey") } }
+    var sounds: Bool { get { d.object(forKey: "sounds") as? Bool ?? true } set { d.set(newValue, forKey: "sounds") } }
+    var bootSequence: Bool { get { d.object(forKey: "bootSequence") as? Bool ?? true } set { d.set(newValue, forKey: "bootSequence") } }
 
     static func cityFromTimeZone() -> String {
         let id = TimeZone.current.identifier

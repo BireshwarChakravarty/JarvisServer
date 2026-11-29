@@ -1,7 +1,9 @@
+import AppKit
 import AVFoundation
 import Foundation
 import JarvisCore
 import Speech
+import SwiftUI
 
 /// `JARVIS --selftest [--report file.json] [--only name,name]`
 ///
@@ -24,12 +26,13 @@ enum SelfTest {
     static func main(_ args: [String]) -> Never {
         Log.echo = ProcessInfo.processInfo.environment["JARVIS_SELFTEST_VERBOSE"] != nil
         let report = value(after: "--report", in: args)
+        snapshots = value(after: "--snapshots", in: args)
         let only = value(after: "--only", in: args).map { Set($0.split(separator: ",").map(String.init)) }
         print("JARVIS \(AppInfo.version) (\(AppInfo.build)) self-test on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
         Task {
             let checks: [(String, () async -> Void)] = [
                 ("bundle", bundle), ("tools", tools), ("weather", weather), ("news", news), ("bridge", bridge),
-                ("brain", brain), ("brain-real", realBrain), ("audio", audio), ("voice", voice), ("ears", ears), ("gemini", gemini), ("mic-loop", micLoop),
+                ("brain", brain), ("brain-real", realBrain), ("audio", audio), ("voice", voice), ("ears", ears), ("hud", hud), ("gemini", gemini), ("mic-loop", micLoop),
             ]
             for (name, check) in checks where only == nil || only!.contains(name) {
                 print("… \(name)"); fflush(stdout)
@@ -259,6 +262,36 @@ enum SelfTest {
     }
 
     nonisolated(unsafe) static var sharedAudio: AudioEngine?
+    nonisolated(unsafe) static var snapshots: String?
+
+    /// Renders the HUD, mini panel and a banner in every theme to PNGs (CI uploads them for review).
+    static func hud() async {
+        let dir = URL(fileURLWithPath: snapshots ?? tempDir().appendingPathComponent("snapshots").path)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let made: [String] = await MainActor.run {
+            var out: [String] = []
+            func save<V: View>(_ view: V, _ name: String, _ size: CGSize) {
+                let r = ImageRenderer(content: view.frame(width: size.width, height: size.height))
+                r.scale = 1
+                guard let cg = r.cgImage, cg.width > 10 else { return }
+                let rep = NSBitmapImageRep(cgImage: cg)
+                if let png = rep.representation(using: .png, properties: [:]) {
+                    try? png.write(to: dir.appendingPathComponent(name + ".png"))
+                    out.append(name)
+                }
+            }
+            for theme in Theme.all {
+                for (phase, tag) in [(CorePhase.idle, "idle"), (.listening, "listening"), (.thinking, "thinking"), (.speaking, "speaking")] {
+                    save(HUDView(model: HUDModel.sample(theme: theme, phase: phase)), "hud-\(theme.id)-\(tag)", CGSize(width: 1120, height: 700))
+                }
+                save(MiniView(model: HUDModel.sample(theme: theme, phase: .speaking)), "mini-\(theme.id)", CGSize(width: 320, height: 88))
+                save(BannerView(theme: theme, title: "Timer", message: "Sir, your pasta timer is done."), "banner-\(theme.id)", CGSize(width: 440, height: 74))
+            }
+            return out
+        }
+        let expected = Theme.all.count * 6
+        record("hud", made.count == expected ? .pass : .fail, "\(made.count) of \(expected) views rendered to \(dir.path)")
+    }
 
     static func audio() async {
         let a = AudioEngine()

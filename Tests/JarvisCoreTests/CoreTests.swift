@@ -255,3 +255,28 @@ final class QuickIntentTests: XCTestCase {
         XCTAssertNil(QuickIntent.parse("play something relaxing by Norah Jones"))
     }
 }
+
+final class HUDDataTests: XCTestCase {
+    func testCompactWeather() {
+        let fc = #"{"current":{"temperature_2m":29.4,"weather_code":61,"is_day":0},"daily":{"temperature_2m_max":[31.2],"temperature_2m_min":[22.6],"precipitation_probability_max":[70]}}"#
+        let c = Weather.compact(from: Data(fc.utf8))!
+        XCTAssertEqual(c, Weather.Compact(temperature: 29, summary: "light rain", high: 31, low: 23, rainChance: 70, isDay: false))
+    }
+
+    func testHistoryKeepsSearchesAndGroups() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("jarvis-hist-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let now = Date()
+        let h = History(url: url)
+        h.add(.init(time: now.addingTimeInterval(-86400), you: "What's the weather?", jarvis: "Clear, 25°C.", via: "local"))
+        h.add(.init(time: now, you: "Remind me to call the bank", jarvis: "Reminder added.", via: "voice"))
+        h.add(.init(time: now, you: "  ", jarvis: "", via: "local"))                 // nothing said: not kept
+        XCTAssertEqual(History(url: url).entries.count, 2)                               // saved to disk
+        XCTAssertEqual(h.search("bank").map(\.jarvis), ["Reminder added."])
+        XCTAssertEqual(h.search("").first?.you, "Remind me to call the bank")           // newest first
+        XCTAssertEqual(h.days(h.search("")).count, 2)
+        // old entries are dropped on load
+        let old = History(url: url, keepDays: 90, now: now.addingTimeInterval(91 * 86400))
+        XCTAssertEqual(old.entries.count, 0)
+    }
+}
