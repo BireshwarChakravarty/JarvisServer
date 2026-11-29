@@ -161,6 +161,7 @@ final class LegacyTranscriber: NSObject, Transcriber {
     private var running = false
     private var restarting = false
     private var generation = 0
+    private var failures = 0
     private var finishing: (gen: Int, done: (String?) -> Void)?
     private var finishingTask: SFSpeechRecognitionTask?
     private let lock = NSLock()
@@ -209,6 +210,7 @@ final class LegacyTranscriber: NSObject, Transcriber {
             }
             guard current else { return }           // a replaced request's late results
             if let result {
+                self.lock.lock(); self.failures = 0; self.lock.unlock()
                 let text = result.bestTranscription.formattedString
                 let final = result.isFinal
                 DispatchQueue.main.async { self.onText?(text, final) }
@@ -216,13 +218,23 @@ final class LegacyTranscriber: NSObject, Transcriber {
             } else if let error {
                 let code = (error as NSError).code
                 // 1110 "no speech detected" and 216/301 cancellations are routine
-                if ![1110, 216, 301, 203].contains(code) { Log.warn("ears", "recogniser: \(error.localizedDescription) (\(code))") }
-                self.restart()
+                let routine = [1110, 216, 301, 203].contains(code)
+                self.lock.lock()
+                if !routine { self.failures += 1 } else { self.failures = 0 }
+                let n = self.failures
+                self.lock.unlock()
+                if !routine && (n == 1 || n % 10 == 0) { Log.warn("ears", "recogniser: \(error.localizedDescription) (\(code)), attempt \(n)") }
+                if code == 201 && n == 3 {
+                    DispatchQueue.main.async { self.onFailure?("Dictation is turned off. Turn it on in System Settings › Keyboard › Dictation so JARVIS can hear you.") }
+                    return
+                }
+                // back off when it keeps failing, rather than retrying many times a second
+                self.restart(after: routine ? 0.05 : min(30, 0.25 * pow(2, Double(min(n, 8)))))
             }
         }
     }
 
-    private func restart() {
+    private func restart(after delay: Double = 0.05) {
         lock.lock()
         restarting = true
         request?.endAudio()
@@ -230,7 +242,7 @@ final class LegacyTranscriber: NSObject, Transcriber {
         lock.unlock()
         task?.cancel()
         task = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.begin() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.begin() }
     }
 
     func feed(_ buffer: AVAudioPCMBuffer) {

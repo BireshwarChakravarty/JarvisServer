@@ -48,6 +48,7 @@ final class Conductor {
     private var turnStarted = Date()
     private var listenDeadline: Date?
     private var finishing = false
+    private var earFailures = 0
     private var lastLogged = ""
     private var tick: Timer?
     private var confirmWaiter: CheckedContinuation<Bool, Never>?
@@ -112,10 +113,14 @@ final class Conductor {
         e.onText = { [weak self] text, final in self?.heard(text, final: final) }
         e.onFailure = { [weak self] msg in
             guard let self else { return }
-            Log.warn("ears", "restarting after: \(msg)")
+            self.earFailures += 1
+            let wait = min(60, pow(2, Double(min(self.earFailures, 6))))      // 2 s, 4 s … a minute
+            Log.warn("ears", "restarting in \(Int(wait)) s after: \(msg)")
+            self.problem = msg
+            self.changed()
             self.ears?.stop()
             self.ears = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if Settings.shared.listening { self.startEars() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { if Settings.shared.listening { self.startEars() } }
         }
         ears = e
         Task {
@@ -191,6 +196,7 @@ final class Conductor {
     }
 
     private func heard(_ text: String, final: Bool) {
+        earFailures = 0                        // the recogniser works
         if final {
             committed = (committed + " " + text).trimmingCharacters(in: .whitespaces)
             phrase = ""

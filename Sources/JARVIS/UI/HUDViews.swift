@@ -3,6 +3,43 @@ import SwiftUI
 
 // MARK: - pieces
 
+/// Gold bracket corners, like a targeting frame.
+struct Brackets: Shape {
+    var length: CGFloat = 14
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let l = min(length, r.width / 3, r.height / 3)
+        p.move(to: CGPoint(x: r.minX, y: r.minY + l)); p.addLine(to: CGPoint(x: r.minX, y: r.minY)); p.addLine(to: CGPoint(x: r.minX + l, y: r.minY))
+        p.move(to: CGPoint(x: r.maxX - l, y: r.minY)); p.addLine(to: CGPoint(x: r.maxX, y: r.minY)); p.addLine(to: CGPoint(x: r.maxX, y: r.minY + l))
+        p.move(to: CGPoint(x: r.maxX, y: r.maxY - l)); p.addLine(to: CGPoint(x: r.maxX, y: r.maxY)); p.addLine(to: CGPoint(x: r.maxX - l, y: r.maxY))
+        p.move(to: CGPoint(x: r.minX + l, y: r.maxY)); p.addLine(to: CGPoint(x: r.minX, y: r.maxY)); p.addLine(to: CGPoint(x: r.minX, y: r.maxY - l))
+        return p
+    }
+}
+
+/// Each theme's panel: square LED glass with a red edge (Dot Matrix), or a soft panel inside
+/// gold brackets (Stark).
+struct HUDFrame: ViewModifier {
+    let theme: Theme
+    func body(content: Content) -> some View {
+        if theme.mono {
+            content
+                .background(Rectangle().fill(theme.panel))
+                .overlay(Rectangle().stroke(theme.line, lineWidth: 1))
+                .overlay(alignment: .topLeading) { Rectangle().fill(theme.primary).frame(width: 3, height: 3).offset(x: 6, y: 6) }
+        } else {
+            content
+                .background(RoundedRectangle(cornerRadius: 6).fill(theme.panel))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(theme.line.opacity(0.6), lineWidth: 0.8))
+                .overlay(Brackets().stroke(theme.accent.opacity(0.9), lineWidth: 1.6).padding(-3))
+        }
+    }
+}
+
+extension View {
+    func hudFrame(_ theme: Theme) -> some View { modifier(HUDFrame(theme: theme)) }
+}
+
 /// A framed panel with a small heading.
 struct Panel<Content: View>: View {
     let theme: Theme
@@ -19,8 +56,7 @@ struct Panel<Content: View>: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: theme.mono ? 3 : 12).fill(theme.panel))
-        .overlay(RoundedRectangle(cornerRadius: theme.mono ? 3 : 12).stroke(theme.line, lineWidth: 1))
+        .hudFrame(theme)
     }
 }
 
@@ -34,9 +70,11 @@ struct Meter: View {
             if theme.mono {
                 // LED segments
                 let n = 20
+                let lit = Int((value * Double(n)).rounded(.up))
                 HStack(spacing: 2) {
                     ForEach(0..<n, id: \.self) { i in
-                        Rectangle().fill(theme.primary.opacity(Double(i) / Double(n) < value ? 0.95 : 0.14))
+                        // the leading LED burns white
+                        Rectangle().fill(i == lit - 1 ? theme.accent : theme.primary.opacity(i < lit ? 0.95 : 0.14))
                     }
                 }
             } else {
@@ -102,8 +140,8 @@ struct HUDView: View {
 
     private func header(_ t: Theme) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text("J.A.R.V.I.S.").font(t.font(20, .bold)).tracking(t.mono ? 6 : 4).foregroundStyle(t.primary)
-            Text(t.mono ? "V3" : "Mark III").font(t.font(11, .medium)).foregroundStyle(t.dim)
+            Text("J.A.R.V.I.S.").font(t.font(20, .bold)).tracking(t.mono ? 6 : 4).foregroundStyle(t.mono ? t.text : t.primary)
+            Text(t.mono ? "● V3" : "MARK III").font(t.font(11, .semibold)).tracking(2).foregroundStyle(t.mono ? t.primary : t.accent)
             Spacer()
             Text(Clock.day(model.now)).font(t.font(13)).foregroundStyle(t.dim)
         }
@@ -192,8 +230,7 @@ struct HUDView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: t.mono ? 3 : 12).fill(t.panel))
-        .overlay(RoundedRectangle(cornerRadius: t.mono ? 3 : 12).stroke(t.line, lineWidth: 1))
+        .hudFrame(t)
     }
 
     private func captionLine(_ t: Theme, who: String, text: String, strong: Bool) -> some View {

@@ -23,26 +23,28 @@ struct Theme: Identifiable, Equatable {
     /// Labels: small capitals with wide spacing (Dot Matrix) or quiet small text (Stark).
     func label(_ s: String) -> String { mono ? s.uppercased() : s.uppercased() }
 
+    /// Red LEDs, white type, black glass.
     static let dotMatrix = Theme(
         id: "dotmatrix", name: "Dot Matrix",
-        background: Color(red: 0.027, green: 0.020, blue: 0.008),
-        panel: Color(red: 0.059, green: 0.040, blue: 0.016),
-        line: Color(red: 1.0, green: 0.69, blue: 0.0).opacity(0.22),
-        primary: Color(red: 1.0, green: 0.69, blue: 0.0),
-        accent: Color(red: 1.0, green: 0.82, blue: 0.48),
-        text: Color(red: 1.0, green: 0.76, blue: 0.30),
-        dim: Color(red: 0.62, green: 0.43, blue: 0.10),
+        background: Color(red: 0.012, green: 0.012, blue: 0.012),
+        panel: Color(red: 0.045, green: 0.040, blue: 0.040),
+        line: Color(red: 1.0, green: 0.17, blue: 0.17).opacity(0.30),
+        primary: Color(red: 1.0, green: 0.17, blue: 0.17),
+        accent: Color.white,
+        text: Color(white: 0.95),
+        dim: Color(white: 0.52),
         mono: true, core: .dotMatrix)
 
+    /// Suit red and gold, a white-hot reactor, bracketed panels.
     static let stark = Theme(
         id: "stark", name: "Stark",
-        background: Color(red: 0.039, green: 0.020, blue: 0.024),
-        panel: Color(red: 0.080, green: 0.036, blue: 0.040),
-        line: Color(red: 0.95, green: 0.76, blue: 0.31).opacity(0.22),
-        primary: Color(red: 0.86, green: 0.16, blue: 0.18),
-        accent: Color(red: 0.95, green: 0.76, blue: 0.31),
-        text: Color(red: 0.96, green: 0.91, blue: 0.84),
-        dim: Color(red: 0.62, green: 0.50, blue: 0.42),
+        background: Color(red: 0.027, green: 0.008, blue: 0.012),
+        panel: Color(red: 0.072, green: 0.026, blue: 0.030),
+        line: Color(red: 0.96, green: 0.77, blue: 0.32).opacity(0.24),
+        primary: Color(red: 0.89, green: 0.15, blue: 0.18),
+        accent: Color(red: 0.96, green: 0.77, blue: 0.32),
+        text: Color(red: 0.97, green: 0.92, blue: 0.87),
+        dim: Color(red: 0.62, green: 0.50, blue: 0.44),
         mono: false, core: .stark)
 
     static let all = [dotMatrix, stark]
@@ -94,7 +96,7 @@ struct CoreView: View {
             for j in -n...n {
                 let x = Double(i) * step, y = Double(j) * step
                 let d = (x * x + y * y).squareRoot() / r
-                guard d <= 1.0 else { continue }
+                guard d <= 0.96 else { continue }      // a clean round edge
                 let angle = atan2(y, x)
                 var b: Double
                 switch phase {
@@ -116,73 +118,132 @@ struct CoreView: View {
                 b = min(1, max(0.04, b))
                 let p = CGPoint(x: c.x + x, y: c.y + y)
                 if b > 0.55 {
-                    let g = dot * 1.9
-                    gc.fill(Path(ellipseIn: CGRect(x: p.x - g / 2, y: p.y - g / 2, width: g, height: g)), with: .color(theme.primary.opacity(b * 0.18)))
+                    let g = dot * 2.0
+                    gc.fill(Path(ellipseIn: CGRect(x: p.x - g / 2, y: p.y - g / 2, width: g, height: g)), with: .color(theme.primary.opacity(b * 0.22)))
                 }
-                gc.fill(Path(ellipseIn: CGRect(x: p.x - dot / 2, y: p.y - dot / 2, width: dot, height: dot)), with: .color(theme.primary.opacity(b)))
+                // the brightest LEDs burn white-hot
+                let colour = b > 0.82 ? theme.accent.opacity(min(1, b)) : theme.primary.opacity(b)
+                gc.fill(Path(ellipseIn: CGRect(x: p.x - dot / 2, y: p.y - dot / 2, width: dot, height: dot)), with: .color(colour))
             }
         }
     }
 
-    // MARK: Stark — rings in red and gold
+    // MARK: Stark — a reactor turbine in red, gold and white heat
 
     private func drawStark(_ gc: GraphicsContext, _ size: CGSize, _ t: Double, _ level: Double) {
-        let r = min(size.width, size.height) / 2 * 0.94
+        let r = min(size.width, size.height) / 2 * 0.96
         let c = CGPoint(x: size.width / 2, y: size.height / 2)
-        let red = theme.primary, gold = theme.accent
-        let speed: Double = phase == .thinking ? 2.4 : (phase == .off ? 0 : 0.25)
+        let red = theme.primary, gold = theme.accent, hot = Color.white
+        let on = phase == .off ? 0.35 : 1.0
         let lv = min(1, level * 1.8)
-        let dimmed = phase == .off ? 0.35 : 1.0
+        let spin: Double = phase == .thinking ? 1.5 : (phase == .off ? 0 : 0.16)
+        func pt(_ a: Double, _ rad: Double) -> CGPoint { CGPoint(x: c.x + cos(a) * rad, y: c.y + sin(a) * rad) }
+        func ring(_ rad: Double) -> CGRect { CGRect(x: c.x - rad, y: c.y - rad, width: rad * 2, height: rad * 2) }
 
-        // outer segmented ring
-        let segs = 24
-        for k in 0..<segs {
-            let a0 = Double(k) / Double(segs) * 2 * .pi + t * speed
-            let a1 = a0 + 2 * .pi / Double(segs) * 0.72
-            var p = Path()
-            p.addArc(center: c, radius: r * 0.96, startAngle: .radians(a0), endAngle: .radians(a1), clockwise: false)
-            let lit = phase == .thinking ? (k % 3 == Int(t * 6) % 3 ? 1.0 : 0.35) : (k % 2 == 0 ? 0.9 : 0.45)
-            gc.stroke(p, with: .color(red.opacity(lit * dimmed)), lineWidth: r * 0.045)
-        }
-        // gold measuring ring with ticks
-        gc.stroke(Path(ellipseIn: CGRect(x: c.x - r * 0.82, y: c.y - r * 0.82, width: r * 1.64, height: r * 1.64)), with: .color(gold.opacity(0.55 * dimmed)), lineWidth: 1.2)
-        for k in 0..<60 {
-            let a = Double(k) / 60 * 2 * .pi - t * speed * 0.5
-            let inner = r * (k % 5 == 0 ? 0.74 : 0.78)
-            var p = Path()
-            p.move(to: CGPoint(x: c.x + cos(a) * inner, y: c.y + sin(a) * inner))
-            p.addLine(to: CGPoint(x: c.x + cos(a) * r * 0.82, y: c.y + sin(a) * r * 0.82))
-            gc.stroke(p, with: .color(gold.opacity((k % 5 == 0 ? 0.8 : 0.35) * dimmed)), lineWidth: k % 5 == 0 ? 1.6 : 0.8)
-        }
-        // speaking: ripples moving outward
-        if phase == .speaking {
-            for k in 0..<3 {
-                let f = (t * 0.9 + Double(k) / 3).truncatingRemainder(dividingBy: 1)
-                let rr = r * (0.3 + 0.4 * f)
-                gc.stroke(Path(ellipseIn: CGRect(x: c.x - rr, y: c.y - rr, width: rr * 2, height: rr * 2)),
-                          with: .color(gold.opacity((1 - f) * (0.25 + 0.6 * lv))), lineWidth: 2)
+        // 1. a faint gold hexagon lattice, rippling slowly
+        let hx = r * 0.075
+        for q in -8...8 {
+            for k in -8...8 {
+                let x = hx * 1.732 * (Double(q) + Double(k) / 2), y = hx * 1.5 * Double(k)
+                let d = (x * x + y * y).squareRoot()
+                guard d > r * 0.24, d < r * 0.63 else { continue }
+                var hex = Path()
+                for i in 0..<6 {
+                    let a = Double(i) / 6 * 2 * .pi + .pi / 6
+                    let p = CGPoint(x: c.x + x + cos(a) * hx * 0.92, y: c.y + y + sin(a) * hx * 0.92)
+                    if i == 0 { hex.move(to: p) } else { hex.addLine(to: p) }
+                }
+                hex.closeSubpath()
+                let shimmer = 0.05 + 0.09 * (0.5 + 0.5 * sin(t * 1.6 - d / r * 7))
+                gc.stroke(hex, with: .color(gold.opacity(shimmer * on)), lineWidth: 0.8)
             }
         }
-        // listening: a ring that follows the voice
-        if phase == .listening {
-            let rr = r * (0.5 + 0.18 * lv)
-            gc.stroke(Path(ellipseIn: CGRect(x: c.x - rr, y: c.y - rr, width: rr * 2, height: rr * 2)), with: .color(gold.opacity(0.85)), lineWidth: 2.5)
+
+        // 2. a ring of spectrum bars that move with the voice
+        let bars = 72
+        for k in 0..<bars {
+            let a = Double(k) / Double(bars) * 2 * .pi - .pi / 2
+            let n = (0.5 + 0.5 * sin(Double(k) * 1.7 + t * 5)) * (0.5 + 0.5 * sin(Double(k) * 0.37 - t * 3.1))
+            let reach: Double
+            switch phase {
+            case .speaking, .listening: reach = 0.02 + lv * 0.21 * n + 0.015
+            case .thinking: reach = 0.02 + 0.08 * (0.5 + 0.5 * sin(Double(k) / 3 - t * 9))
+            default: reach = 0.015 + 0.025 * n
+            }
+            var bar = Path()
+            bar.move(to: pt(a, r * 0.70))
+            bar.addLine(to: pt(a, r * (0.70 + reach)))
+            let warm = n > 0.55 ? gold : red
+            gc.stroke(bar, with: .color(warm.opacity((0.45 + 0.5 * n) * on)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
         }
-        // the heart: a glowing disc and a gold triangle
-        let pulse = phase == .idle ? 0.5 + 0.5 * sin(t * 1.4) : (phase == .problem ? 0.5 + 0.5 * sin(t * 3) : lv)
-        let core = r * (0.30 + 0.05 * pulse)
-        for k in stride(from: 4, through: 1, by: -1) {
-            let g = core * (1 + Double(k) * 0.22)
-            gc.fill(Path(ellipseIn: CGRect(x: c.x - g, y: c.y - g, width: g * 2, height: g * 2)), with: .color(red.opacity(0.07 * dimmed)))
-        }
-        gc.fill(Path(ellipseIn: CGRect(x: c.x - core, y: c.y - core, width: core * 2, height: core * 2)), with: .color(red.opacity((0.55 + 0.35 * pulse) * dimmed)))
-        var tri = Path()
+
+        // 3. counter-rotating gold arcs with fine ticks
         for k in 0..<3 {
-            let a = Double(k) / 3 * 2 * .pi - .pi / 2
-            let pt = CGPoint(x: c.x + cos(a) * core * 0.72, y: c.y + sin(a) * core * 0.72)
-            if k == 0 { tri.move(to: pt) } else { tri.addLine(to: pt) }
+            let a0 = t * spin + Double(k) * 2 * .pi / 3
+            var arc = Path()
+            arc.addArc(center: c, radius: r * 0.965, startAngle: .radians(a0), endAngle: .radians(a0 + 1.75), clockwise: false)
+            gc.stroke(arc, with: .color(gold.opacity(0.85 * on)), lineWidth: 1.6)
         }
-        tri.closeSubpath()
-        gc.stroke(tri, with: .color(gold.opacity(0.9 * dimmed)), lineWidth: 2)
+        for k in 0..<60 where k % 2 == 0 {
+            let a = Double(k) / 60 * 2 * .pi + t * spin
+            var tick = Path()
+            tick.move(to: pt(a, r * (k % 10 == 0 ? 0.90 : 0.93)))
+            tick.addLine(to: pt(a, r * 0.965))
+            gc.stroke(tick, with: .color(gold.opacity((k % 10 == 0 ? 0.8 : 0.35) * on)), lineWidth: k % 10 == 0 ? 1.6 : 0.8)
+        }
+        for k in 0..<4 {
+            let a0 = -t * spin * 1.7 + Double(k) * .pi / 2
+            var arc = Path()
+            arc.addArc(center: c, radius: r * 0.655, startAngle: .radians(a0), endAngle: .radians(a0 + 0.9), clockwise: false)
+            gc.stroke(arc, with: .color(gold.opacity(0.55 * on)), lineWidth: 1)
+        }
+
+        // 4. the turbine: six red petals around the heart
+        let petalSpin = t * (phase == .thinking ? 1.1 : 0.22) * (phase == .off ? 0 : 1)
+        let flare = phase == .problem ? 0.5 + 0.5 * sin(t * 4) : lv
+        for k in 0..<6 {
+            let a = Double(k) / 6 * 2 * .pi + petalSpin
+            var petal = Path()
+            petal.move(to: pt(a, r * 0.25))
+            petal.addLine(to: pt(a - 0.24, r * 0.41))
+            petal.addLine(to: pt(a, r * (0.56 + 0.04 * flare)))
+            petal.addLine(to: pt(a + 0.24, r * 0.41))
+            petal.closeSubpath()
+            gc.fill(petal, with: .color(red.opacity((0.55 + 0.35 * flare) * on)))
+            gc.stroke(petal, with: .color(gold.opacity(0.65 * on)), lineWidth: 1)
+        }
+
+        // 5. speaking: heat rippling out from the heart
+        if phase == .speaking {
+            for k in 0..<3 {
+                let f = (t * 0.8 + Double(k) / 3).truncatingRemainder(dividingBy: 1)
+                let rr = r * (0.22 + 0.42 * f)
+                gc.stroke(Path(ellipseIn: ring(rr)), with: .color(hot.opacity((1 - f) * (0.15 + 0.4 * lv))), lineWidth: 1.5)
+            }
+        }
+
+        // 6. the heart: red bloom, gold collar, white-hot centre
+        let pulse = phase == .idle ? 0.5 + 0.5 * sin(t * 1.4) : (phase == .off ? 0 : max(lv, 0.3))
+        for k in stride(from: 5, through: 1, by: -1) {
+            let g = r * 0.17 * (1 + Double(k) * 0.28)
+            gc.fill(Path(ellipseIn: ring(g)), with: .color(red.opacity(0.08 * on)))
+        }
+        gc.stroke(Path(ellipseIn: ring(r * 0.215)), with: .color(gold.opacity(0.9 * on)), lineWidth: 1.8)
+        let heart = r * (0.15 + 0.03 * pulse)
+        gc.fill(Path(ellipseIn: ring(heart)), with: .radialGradient(
+            Gradient(colors: [hot.opacity(0.95 * on), red.opacity(0.9 * on), red.opacity(0.0)]),
+            center: c, startRadius: 0, endRadius: heart * 1.25))
+
+        // 7. three gold particles in orbit, with fading trails
+        let orbitSpeed = phase == .thinking ? 2.2 : 0.7
+        for k in 0..<3 {
+            for trail in 0..<5 {
+                let a = t * orbitSpeed + Double(k) * 2 * .pi / 3 - Double(trail) * 0.07
+                let p = pt(a, r * 0.80)
+                let size = 4.5 - Double(trail) * 0.7
+                gc.fill(Path(ellipseIn: CGRect(x: p.x - size / 2, y: p.y - size / 2, width: size, height: size)),
+                        with: .color(gold.opacity((1 - Double(trail) / 5) * 0.9 * on)))
+            }
+        }
     }
 }
