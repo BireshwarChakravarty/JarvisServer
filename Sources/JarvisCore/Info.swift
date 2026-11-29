@@ -130,6 +130,11 @@ public extension Weather {
         public let low: Int
         public let rainChance: Int
         public let isDay: Bool
+
+        public init(temperature: Int, summary: String, high: Int, low: Int, rainChance: Int, isDay: Bool) {
+            self.temperature = temperature; self.summary = summary; self.high = high
+            self.low = low; self.rainChance = rainChance; self.isDay = isDay
+        }
     }
 
     /// The few numbers the HUD's weather panel shows.

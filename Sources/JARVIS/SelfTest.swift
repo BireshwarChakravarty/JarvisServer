@@ -264,31 +264,34 @@ enum SelfTest {
     nonisolated(unsafe) static var sharedAudio: AudioEngine?
     nonisolated(unsafe) static var snapshots: String?
 
+    @MainActor
+    static func renderAll(to dir: URL) -> [String] {
+        var out: [String] = []
+        func save<V: View>(_ view: V, _ name: String, _ size: CGSize) {
+            let r = ImageRenderer(content: view.frame(width: size.width, height: size.height))
+            r.scale = 1
+            guard let cg = r.cgImage, cg.width > 10 else { return }
+            let rep = NSBitmapImageRep(cgImage: cg)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: dir.appendingPathComponent(name + ".png"))
+                out.append(name)
+            }
+        }
+        for theme in Theme.all {
+            for (phase, tag) in [(CorePhase.idle, "idle"), (.listening, "listening"), (.thinking, "thinking"), (.speaking, "speaking")] {
+                save(HUDView(model: HUDModel.sample(theme: theme, phase: phase)), "hud-\(theme.id)-\(tag)", CGSize(width: 1120, height: 700))
+            }
+            save(MiniView(model: HUDModel.sample(theme: theme, phase: .speaking)), "mini-\(theme.id)", CGSize(width: 320, height: 88))
+            save(BannerView(theme: theme, title: "Timer", message: "Sir, your pasta timer is done."), "banner-\(theme.id)", CGSize(width: 440, height: 74))
+        }
+        return out
+    }
+
     /// Renders the HUD, mini panel and a banner in every theme to PNGs (CI uploads them for review).
     static func hud() async {
         let dir = URL(fileURLWithPath: snapshots ?? tempDir().appendingPathComponent("snapshots").path)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let made: [String] = await MainActor.run {
-            var out: [String] = []
-            func save<V: View>(_ view: V, _ name: String, _ size: CGSize) {
-                let r = ImageRenderer(content: view.frame(width: size.width, height: size.height))
-                r.scale = 1
-                guard let cg = r.cgImage, cg.width > 10 else { return }
-                let rep = NSBitmapImageRep(cgImage: cg)
-                if let png = rep.representation(using: .png, properties: [:]) {
-                    try? png.write(to: dir.appendingPathComponent(name + ".png"))
-                    out.append(name)
-                }
-            }
-            for theme in Theme.all {
-                for (phase, tag) in [(CorePhase.idle, "idle"), (.listening, "listening"), (.thinking, "thinking"), (.speaking, "speaking")] {
-                    save(HUDView(model: HUDModel.sample(theme: theme, phase: phase)), "hud-\(theme.id)-\(tag)", CGSize(width: 1120, height: 700))
-                }
-                save(MiniView(model: HUDModel.sample(theme: theme, phase: .speaking)), "mini-\(theme.id)", CGSize(width: 320, height: 88))
-                save(BannerView(theme: theme, title: "Timer", message: "Sir, your pasta timer is done."), "banner-\(theme.id)", CGSize(width: 440, height: 74))
-            }
-            return out
-        }
+        let made: [String] = await MainActor.run { renderAll(to: dir) }
         let expected = Theme.all.count * 6
         record("hud", made.count == expected ? .pass : .fail, "\(made.count) of \(expected) views rendered to \(dir.path)")
     }
