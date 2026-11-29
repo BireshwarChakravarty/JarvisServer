@@ -70,7 +70,7 @@ public struct WakeWord: Sendable {
 /// ends only after a quiet gap, and the gap is longer when the words so far sound unfinished
 /// ("set a timer for", "and then") than when they sound complete.
 public struct EndOfTurn: Sendable {
-    public var completeGap: TimeInterval = 0.9
+    public var completeGap: TimeInterval = 1.3
     public var unfinishedGap: TimeInterval = 2.2
     public var maxTurn: TimeInterval = 45
 

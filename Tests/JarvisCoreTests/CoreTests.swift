@@ -30,7 +30,7 @@ final class WakeWordTests: XCTestCase {
         let e = EndOfTurn()
         XCTAssertGreaterThan(e.gap(after: "set a timer for"), e.gap(after: "set a timer for ten minutes"))
         XCTAssertFalse(e.isDone(text: "remind me to call", silentFor: 1.2, turnLength: 3))
-        XCTAssertTrue(e.isDone(text: "what's the weather", silentFor: 1.2, turnLength: 3))
+        XCTAssertTrue(e.isDone(text: "what's the weather", silentFor: 1.4, turnLength: 3))
     }
 
     func testDoesNotCutOffWhileTheSpeakerIsStillTalking() {
@@ -40,7 +40,8 @@ final class WakeWordTests: XCTestCase {
         // the room went quiet but the words only just changed: let the recogniser catch up
         XCTAssertFalse(e.isDone(text: "tell me something interesting", audioQuiet: 1.5, textQuiet: 0.2, turnLength: 4))
         // quiet room, settled words: done
-        XCTAssertTrue(e.isDone(text: "tell me something interesting", audioQuiet: 1.2, textQuiet: 1.0, turnLength: 4))
+        XCTAssertTrue(e.isDone(text: "tell me something interesting", audioQuiet: 1.5, textQuiet: 1.4, turnLength: 4))
+        XCTAssertFalse(e.isDone(text: "tell me something", audioQuiet: 0.9, textQuiet: 1.0, turnLength: 3))
         // the speaker finished a second ago but the recogniser is still between updates ("what time" … "is it")
         XCTAssertFalse(e.isDone(text: "what time", audioQuiet: 1.0, textQuiet: 0.7, turnLength: 2))
         // the recogniser marked the phrase complete: a quicker end
@@ -50,9 +51,9 @@ final class WakeWordTests: XCTestCase {
         // so "interesting" may still be coming
         XCTAssertFalse(e.isDone(text: "tell me something", audioQuiet: 3.0, textQuiet: 1.0, turnLength: 4, lag: 2.1))
         XCTAssertFalse(e.isDone(text: "tell me something", audioQuiet: 3.0, textQuiet: 1.0, turnLength: 4, finalSeen: true, lag: 2.1))
-        XCTAssertTrue(e.isDone(text: "tell me something interesting", audioQuiet: 4.5, textQuiet: 3.1, turnLength: 6, lag: 2.1))
+        XCTAssertTrue(e.isDone(text: "tell me something interesting", audioQuiet: 4.5, textQuiet: 3.5, turnLength: 6, lag: 2.1))
         // a noisy room that never goes quiet still ends once the words stop for long enough
-        XCTAssertTrue(e.isDone(text: "what's the weather", audioQuiet: 0, textQuiet: 2.6, turnLength: 5))
+        XCTAssertTrue(e.isDone(text: "what's the weather", audioQuiet: 0, textQuiet: 3.0, turnLength: 5))
     }
 
     func testAnswers() {
