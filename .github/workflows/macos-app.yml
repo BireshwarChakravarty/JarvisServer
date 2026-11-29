@@ -106,19 +106,36 @@ jobs:
         run: |
           LOG="$HOME/Library/Logs/JARVIS/jarvis.log"
           : > "$LOG"
+          # a stand-in brain (the real Claude Code here isn't signed in) that answers in two streamed pieces
+          cat > "$RUNNER_TEMP/claude" <<'SH'
+          #!/bin/bash
+          while IFS= read -r line; do
+            echo '{"type":"system","subtype":"init","session_id":"ci","mcp_servers":[{"name":"jarvis","status":"connected"}]}'
+            echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Certainly, sir. "}},"parent_tool_use_id":null}'
+            sleep 1
+            echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Octopuses have three hearts, and two of them stop when they swim."}},"parent_tool_use_id":null}'
+            echo '{"type":"result","subtype":"success","is_error":false,"result":"Certainly, sir. Octopuses have three hearts, and two of them stop when they swim.","session_id":"ci"}'
+          done
+          SH
+          chmod +x "$RUNNER_TEMP/claude"
           defaults write com.jarvisassistant.jarvis voiceMode local
           defaults write com.jarvisassistant.jarvis welcomed -bool true
-          open dist/JARVIS.app
+          open --env JARVIS_CLAUDE_PATH="$RUNNER_TEMP/claude" dist/JARVIS.app
           for i in $(seq 1 60); do grep -q "listening with\|couldn't start listening" "$LOG" && break; sleep 1; done
           grep -E "audio|ears|ERROR" "$LOG" || true
           sleep 3
           say -v Daniel "Jarvis, what time is it?"
           for i in $(seq 1 30); do grep -q "\[heard\]" "$LOG" && break; sleep 1; done
-          sleep 6
+          sleep 8                     # his answer and the follow-up window
+          say -v Daniel "Jarvis, tell me something interesting."
+          for i in $(seq 1 40); do grep -q "\[brain\] answer" "$LOG" && break; sleep 1; done
+          sleep 10
           echo "---- log ----"; cat "$LOG"
           osascript -e 'tell application id "com.jarvisassistant.jarvis" to quit' || true
-          grep -q "\[heard\].*time" "$LOG" && echo "heard the request ✓"
-          grep -q "Speaking" "$LOG" && echo "answered out loud ✓"
+          grep -q "\[heard\].*time" "$LOG" && echo "heard the time request and answered it ✓"
+          grep -q "\[heard\].*interesting" "$LOG" && echo "heard the second request ✓"
+          grep -q "\[brain\] answer (ok): Certainly" "$LOG" && echo "the brain answered (streamed) ✓"
+          test "$(grep -c "\[state\] Speaking" "$LOG")" -ge 2 && echo "spoke both answers ✓"
 
       - name: Launch test (the app starts, stays up, and quits when asked)
         run: |
