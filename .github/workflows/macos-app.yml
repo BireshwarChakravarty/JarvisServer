@@ -59,6 +59,23 @@ jobs:
           done
           echo "JARVIS_REAL_CLAUDE=$HOME/.local/bin/claude" >> "$GITHUB_ENV"
 
+      # A test Mac can't click "Allow"; record the answers a user would give (microphone, speech
+      # recognition) the way GitHub's own images pre-approve their tools.
+      - name: Grant JARVIS's permissions on this test Mac
+        continue-on-error: true
+        run: |
+          APPBIN="$PWD/dist/JARVIS.app/Contents/MacOS/JARVIS"
+          NOW=$(date +%s)
+          for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+            for svc in kTCCServiceMicrophone kTCCServiceSpeechRecognition; do
+              for c in "com.jarvisassistant.jarvis|0" "$APPBIN|1" "/bin/bash|1" "/usr/local/opt/runner/provisioner/provisioner|1"; do
+                client="${c%|*}"; type="${c##*|}"
+                sudo sqlite3 "$db" "INSERT OR REPLACE INTO access VALUES('$svc','$client',$type,2,4,1,NULL,NULL,0,'UNUSED',NULL,0,$NOW,NULL,NULL,'UNUSED',$NOW);" \
+                  && echo "granted $svc → $client" || echo "couldn't write $db"
+              done
+            done
+          done
+
       - name: Self-test inside the app
         timeout-minutes: 15
         env:
@@ -79,7 +96,28 @@ jobs:
           SwitchAudioSource -a
           SwitchAudioSource -t input -s "BlackHole 2ch"
           SwitchAudioSource -t output -s "BlackHole 2ch"
-          JARVIS_LOOPBACK=1 dist/JARVIS.app/Contents/MacOS/JARVIS --selftest --only mic-loop
+          JARVIS_LOOPBACK=1 dist/JARVIS.app/Contents/MacOS/JARVIS --selftest --only mic-loop,ears
+
+      # The whole app, as a user would use it: say "Jarvis, what time is it?" out loud and he answers.
+      - name: The app hears its name and answers (on-device voice, virtual loopback)
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          LOG="$HOME/Library/Logs/JARVIS/jarvis.log"
+          : > "$LOG"
+          defaults write com.jarvisassistant.jarvis voiceMode local
+          defaults write com.jarvisassistant.jarvis welcomed -bool true
+          open dist/JARVIS.app
+          for i in $(seq 1 60); do grep -q "listening with\|couldn't start listening" "$LOG" && break; sleep 1; done
+          grep -E "audio|ears|ERROR" "$LOG" || true
+          sleep 3
+          say -v Daniel "Jarvis, what time is it?"
+          for i in $(seq 1 30); do grep -q "\[heard\]" "$LOG" && break; sleep 1; done
+          sleep 6
+          echo "---- log ----"; cat "$LOG"
+          osascript -e 'tell application id "com.jarvisassistant.jarvis" to quit' || true
+          grep -q "\[heard\].*time" "$LOG" && echo "heard the request ✓"
+          grep -q "Speaking" "$LOG" && echo "answered out loud ✓"
 
       - name: Launch test (the app starts, stays up, and quits when asked)
         run: |

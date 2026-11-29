@@ -222,6 +222,8 @@ final class Conductor {
                 phase = .idle
             }
         case .confirming:
+            // without echo cancellation, don't mistake his own question for the answer
+            if !audio.echoCancelling && voice.isSpeaking { return }
             let a = Answer.parse(u)
             if a != .unclear {
                 let w = confirmWaiter

@@ -370,9 +370,14 @@ enum SelfTest {
             return
         }
         let a = AudioEngine()
+        var vpError = ""
         do { try a.start(echoCancellation: true) } catch {
-            record("mic-loop", .fail, "audio engine: \(error.localizedDescription)"); return
+            vpError = error.localizedDescription
+            do { try a.start(echoCancellation: false) } catch {
+                record("mic-loop", .fail, "audio engine: \(error.localizedDescription)"); return
+            }
         }
+        if !vpError.isEmpty { print("  voice processing unavailable here (\(vpError)); testing capture without it") }
         let t = Ears.make()
         if t is LegacyTranscriber, SFSpeechRecognizer.authorizationStatus() != .authorized {
             record("mic-loop", .warn, "no SpeechAnalyzer and no speech permission for a test process"); a.stop(); return
