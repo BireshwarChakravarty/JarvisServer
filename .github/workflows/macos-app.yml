@@ -60,10 +60,26 @@ jobs:
           echo "JARVIS_REAL_CLAUDE=$HOME/.local/bin/claude" >> "$GITHUB_ENV"
 
       - name: Self-test inside the app
+        timeout-minutes: 15
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           dist/JARVIS.app/Contents/MacOS/JARVIS --selftest --report "$RUNNER_TEMP/selftest.json"
+
+      # A virtual sound card: what the Mac plays comes back in as its microphone. Tests the real
+      # capture path (voice processing, conversion, recognition) and echo cancellation.
+      - name: Listening through a microphone (virtual loopback)
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          brew install --cask blackhole-2ch
+          brew install switchaudio-osx
+          sudo killall coreaudiod || true
+          sleep 6
+          SwitchAudioSource -a
+          SwitchAudioSource -t input -s "BlackHole 2ch"
+          SwitchAudioSource -t output -s "BlackHole 2ch"
+          JARVIS_LOOPBACK=1 dist/JARVIS.app/Contents/MacOS/JARVIS --selftest --only mic-loop
 
       - name: Launch test (the app starts, stays up, and quits when asked)
         run: |

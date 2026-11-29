@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import JarvisCore
+import Speech
 
 /// `JARVIS --selftest [--report file.json] [--only name,name]`
 ///
@@ -28,15 +29,35 @@ enum SelfTest {
         Task {
             let checks: [(String, () async -> Void)] = [
                 ("bundle", bundle), ("tools", tools), ("weather", weather), ("news", news), ("bridge", bridge),
-                ("brain", brain), ("brain-real", realBrain), ("audio", audio), ("voice", voice), ("ears", ears), ("gemini", gemini),
+                ("brain", brain), ("brain-real", realBrain), ("audio", audio), ("voice", voice), ("ears", ears), ("gemini", gemini), ("mic-loop", micLoop),
             ]
             for (name, check) in checks where only == nil || only!.contains(name) {
-                await check()
+                print("… \(name)"); fflush(stdout)
+                await timed(name, name == "gemini" ? 150 : 90, check)
             }
             finish(report)
         }
         RunLoop.main.run()
         exit(0)
+    }
+
+    final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var on = false
+        func set() { lock.lock(); on = true; lock.unlock() }
+        var value: Bool { lock.lock(); defer { lock.unlock() }; return on }
+    }
+
+    /// Runs a check, but never lets it hang the self-test.
+    static func timed(_ name: String, _ seconds: Double, _ check: @escaping () async -> Void) async {
+        let done = Flag()
+        let task = Task { await check(); done.set() }
+        let end = Date().addingTimeInterval(seconds)
+        while !done.value && Date() < end { await sleep(0.2) }
+        if !done.value {
+            task.cancel()
+            record(name, .fail, "timed out after \(Int(seconds)) s")
+        }
     }
 
     static func value(after flag: String, in args: [String]) -> String? {
@@ -316,6 +337,12 @@ enum SelfTest {
         guard !speech.isEmpty else { record("ears", .fail, "couldn't synthesise test speech"); return }
         let pieces = asMic(speech, silence: 2.5)
         let t = Ears.make()
+        if t is LegacyTranscriber, SFSpeechRecognizer.authorizationStatus() != .authorized {
+            // the permission prompt can't be answered on a headless test machine
+            record("ears", .warn, "this Mac has no SpeechAnalyzer and speech recognition isn't permitted for a test process (\(SFSpeechRecognizer.authorizationStatus().rawValue))")
+            return
+        }
+        print("  recogniser: \(t.name)"); fflush(stdout)
         var heard = ""
         t.onText = { text, _ in heard = text }
         do {
@@ -332,6 +359,52 @@ enum SelfTest {
         let ok = await wait(25) { wake.find(in: heard)?.command.lowercased().contains("time") == true }
         t.stop()
         record("ears", ok ? .pass : .fail, "\(t.name) heard: \"\(heard)\"\(ok ? " → wake word and request found" : "")")
+    }
+
+    /// With JARVIS_LOOPBACK=1 (CI routes the speakers into the microphone through a virtual device):
+    /// the real capture path. A person says "Jarvis, what time is it?" out loud; JARVIS's own voice
+    /// plays at the same time and must not be heard back (echo cancellation).
+    static func micLoop() async {
+        guard ProcessInfo.processInfo.environment["JARVIS_LOOPBACK"] == "1" else {
+            record("mic-loop", .skip, "needs a loopback audio device (CI sets JARVIS_LOOPBACK=1)")
+            return
+        }
+        let a = AudioEngine()
+        do { try a.start(echoCancellation: true) } catch {
+            record("mic-loop", .fail, "audio engine: \(error.localizedDescription)"); return
+        }
+        let t = Ears.make()
+        if t is LegacyTranscriber, SFSpeechRecognizer.authorizationStatus() != .authorized {
+            record("mic-loop", .warn, "no SpeechAnalyzer and no speech permission for a test process"); a.stop(); return
+        }
+        var heard = ""
+        var all = ""
+        t.onText = { text, final in heard = text; if final { all += " " + text } }
+        do { try await t.start() } catch { record("mic-loop", .fail, "recogniser: \(error.localizedDescription)"); a.stop(); return }
+        var level: Float = 0
+        a.onMic = { b in t.feed(b); level = max(level, a.micLevel) }
+        await sleep(2)                                   // echo cancellation settles
+
+        // 1. his own voice must not come back through the microphone
+        let voice = LocalVoice(audio: a)
+        await MainActor.run { voice.speak("The weather in Lisbon is cloudy, with heavy rain this evening.") }
+        _ = await wait(15) { !voice.isSpeaking }
+        await sleep(1.5)
+        let echo = (all + " " + heard).lowercased()
+        let leaked = ["lisbon", "cloudy", "rain"].filter { echo.contains($0) }
+        all = ""; heard = ""
+
+        // 2. a person speaking is heard
+        let say = Process()
+        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        say.arguments = ["-v", "Daniel", "Jarvis, what time is it?"]
+        try? say.run()
+        let wake = WakeWord()
+        let ok = await wait(25) { wake.find(in: all + " " + heard)?.command.lowercased().contains("time") == true }
+        t.stop(); a.stop()
+        let detail = "echo cancellation \(a.echoCancelling ? "on" : "off"), mic peak \(String(format: "%.2f", level)); heard \"\((all + " " + heard).trimmingCharacters(in: .whitespaces))\"; own voice leaked: \(leaked.isEmpty ? "no" : leaked.joined(separator: ", "))"
+        if !ok { record("mic-loop", .fail, detail) }
+        else { record("mic-loop", leaked.isEmpty ? .pass : .warn, detail) }
     }
 
     static func gemini() async {
