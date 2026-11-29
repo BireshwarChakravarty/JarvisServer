@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreMedia
 import Foundation
 import Speech
 
@@ -18,6 +19,10 @@ protocol Transcriber: AnyObject {
     /// The phrase being heard has been used (or is stale): drop the rest of it, including its final
     /// version, so it can't be acted on twice.
     func discardCurrentPhrase()
+    /// The speaker seems to have finished: ask the recogniser to finish the phrase now (recognisers
+    /// often hold back the last word until then). `done` gets the final text if the recogniser gives
+    /// it here, or nil once any final has gone through `onText` (or after a short wait).
+    func finishPhrase(_ done: @escaping (String?) -> Void)
     func stop()
 }
 
@@ -80,7 +85,8 @@ final class ModernTranscriber: Transcriber {
                         if Date() < d { if final { self.setDrop(nil) }; continue }
                         self.setDrop(nil)
                     }
-                    DispatchQueue.main.async { self?.onText?(text, final) }
+                    let waiter = final ? self?.takeWaiter() : nil
+                    DispatchQueue.main.async { self?.onText?(text, final); waiter?(nil) }
                 }
             } catch {
                 guard let self, !self.stopped else { return }
@@ -110,6 +116,21 @@ final class ModernTranscriber: Transcriber {
     }
 
     func discardCurrentPhrase() { setDrop(Date().addingTimeInterval(3)) }
+
+    private var finishWaiter: ((String?) -> Void)?
+
+    func finishPhrase(_ done: @escaping (String?) -> Void) {
+        lock.lock(); let a = analyzer; finishWaiter = done; lock.unlock()
+        guard let a else { takeWaiter()?(nil); return }
+        Task { try? await a.finalize(through: nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.takeWaiter()?(nil) }
+    }
+
+    private func takeWaiter() -> ((String?) -> Void)? {
+        lock.lock(); defer { lock.unlock() }
+        let w = finishWaiter; finishWaiter = nil
+        return w
+    }
     private func dropping() -> Date? { lock.lock(); defer { lock.unlock() }; return dropUntil }
     private func setDrop(_ d: Date?) { lock.lock(); dropUntil = d; lock.unlock() }
 
@@ -140,6 +161,8 @@ final class LegacyTranscriber: NSObject, Transcriber {
     private var running = false
     private var restarting = false
     private var generation = 0
+    private var finishing: (gen: Int, done: (String?) -> Void)?
+    private var finishingTask: SFSpeechRecognitionTask?
     private let lock = NSLock()
 
     static func authorize() async -> Bool {
@@ -174,7 +197,16 @@ final class LegacyTranscriber: NSObject, Transcriber {
         lock.lock(); request = r; started = Date(); restarting = false; generation += 1; let gen = generation; lock.unlock()
         task = recognizer.recognitionTask(with: r) { [weak self] result, error in
             guard let self else { return }
-            self.lock.lock(); let current = gen == self.generation; self.lock.unlock()
+            self.lock.lock()
+            let current = gen == self.generation
+            let closing = self.finishing?.gen == gen
+            self.lock.unlock()
+            if closing {
+                // the request we asked to finish: its final text is the whole request
+                if let result, result.isFinal { self.completeFinish(gen, result.bestTranscription.formattedString) }
+                else if error != nil { self.completeFinish(gen, nil) }
+                return
+            }
             guard current else { return }           // a replaced request's late results
             if let result {
                 let text = result.bestTranscription.formattedString
@@ -209,6 +241,33 @@ final class LegacyTranscriber: NSObject, Transcriber {
         lock.unlock()
         r?.append(buffer)
         if old { DispatchQueue.main.async { [weak self] in self?.restart() } }
+    }
+
+    func finishPhrase(_ done: @escaping (String?) -> Void) {
+        lock.lock()
+        let gen = generation
+        let r = request
+        finishing = (gen, done)
+        request = nil                    // the microphone moves to a fresh request at once
+        restarting = true
+        lock.unlock()
+        finishingTask = task
+        task = nil
+        r?.endAudio()
+        begin()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in self?.completeFinish(gen, nil) }
+    }
+
+    private func completeFinish(_ gen: Int, _ text: String?) {
+        lock.lock()
+        guard let f = finishing, f.gen == gen else { lock.unlock(); return }
+        finishing = nil
+        lock.unlock()
+        DispatchQueue.main.async { [weak self] in
+            self?.finishingTask?.cancel()
+            self?.finishingTask = nil
+            f.done(text)
+        }
     }
 
     func discardCurrentPhrase() {

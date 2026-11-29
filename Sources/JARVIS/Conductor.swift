@@ -42,6 +42,8 @@ final class Conductor {
     private var lastTextAt = Date()
     private var turnStarted = Date()
     private var listenDeadline: Date?
+    private var finishing = false
+    private var lastLogged = ""
     private var tick: Timer?
     private var confirmWaiter: CheckedContinuation<Bool, Never>?
     private var resumeAfterConfirm: Phase = .idle
@@ -199,6 +201,7 @@ final class Conductor {
             }
         case .listening:
             lastTextAt = Date()
+            if u != lastLogged { lastLogged = u; Log.info("ears", "\(final ? "final" : "partial"): \(u)") }
         case .speaking:
             // talking over him: "stop" ends it; anything longer is a new request
             guard audio.echoCancelling else { return }
@@ -254,6 +257,7 @@ final class Conductor {
     /// Collect a request. `followUp`: no wake word needed (just after he spoke). `keep`: what was
     /// already heard is part of it.
     private func beginListening(followUp: Bool, keep: Bool = false) {
+        finishing = false
         if !keep { resetHearing() }
         phase = .listening
         turnStarted = Date()
@@ -268,7 +272,7 @@ final class Conductor {
     }
 
     private func onTick() {
-        guard phase == .listening else { return }
+        guard phase == .listening, !finishing else { return }
         let cmd = currentCommand
         let now = Date()
         if cmd.isEmpty {
@@ -283,8 +287,29 @@ final class Conductor {
         if endOfTurn.isDone(text: cmd, audioQuiet: audioQuiet, textQuiet: textQuiet, turnLength: now.timeIntervalSince(turnStarted),
                             finalSeen: phrase.isEmpty && !committed.isEmpty, lag: lag) {
             Log.info("ears", String(format: "turn ended: quiet %.1f s, words still %.1f s, recogniser lag %.1f s", audioQuiet, textQuiet, max(0, lag)))
-            resetHearing()
-            submit(cmd)
+            guard !phrase.isEmpty, let ears else {
+                resetHearing()
+                submit(cmd)
+                return
+            }
+            // ask the recogniser for the finished sentence: it often holds back the last word until asked
+            finishing = true
+            let id = requestID
+            ears.finishPhrase { [weak self] finalText in
+                guard let self, self.finishing, id == self.requestID, self.phase == .listening else { return }
+                self.finishing = false
+                var full = cmd
+                if let t = finalText?.trimmingCharacters(in: .whitespaces), !t.isEmpty {
+                    full = self.wake.find(in: t)?.command ?? t
+                } else if !self.currentCommand.isEmpty {
+                    full = self.currentCommand
+                }
+                if full.isEmpty { full = cmd }
+                if full != cmd { Log.info("ears", "the finished sentence: \(full)") }
+                self.committed = ""
+                self.phrase = ""
+                self.submit(full)
+            }
         }
     }
 
