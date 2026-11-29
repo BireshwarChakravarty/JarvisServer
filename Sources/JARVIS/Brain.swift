@@ -37,6 +37,7 @@ final class Brain {
     private var current: Request?
     private var currentText = ""
     private var streamedBlock = false
+    private var lastError = ""
     private var deadline: DispatchWorkItem?
 
     /// Finds the claude command. `JARVIS_CLAUDE_PATH` overrides it (used by the self-test).
@@ -122,11 +123,15 @@ final class Brain {
             guard !d.isEmpty else { h.readabilityHandler = nil; return }
             self?.queue.async { self?.consume(d) }
         }
-        errPipe.fileHandleForReading.readabilityHandler = { h in
+        lastError = ""
+        errPipe.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
             guard !d.isEmpty else { h.readabilityHandler = nil; return }
             let s = String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !s.isEmpty { Log.warn("brain", "stderr: \(s.prefix(400))") }
+            if !s.isEmpty {
+                Log.warn("brain", "stderr: \(s.prefix(400))")
+                self?.queue.async { self?.lastError = String(s.prefix(300)) }
+            }
         }
         p.terminationHandler = { [weak self] proc in
             self?.queue.async { self?.ended(proc.terminationStatus) }
@@ -151,7 +156,16 @@ final class Brain {
         if let r = current {
             current = nil
             deadline?.cancel()
-            let text = currentText.isEmpty ? "My brain stopped unexpectedly. Please try that again." : currentText
+            var text = currentText
+            if text.isEmpty {
+                text = "My brain stopped unexpectedly."
+                if Claude.isAuthProblem(lastError) {
+                    setStatus(.signedOut("Open Terminal and run: claude, then /login."))
+                    text = "Claude Code isn't signed in. Open Terminal, run claude, and sign in; then ask me again."
+                } else if !lastError.isEmpty {
+                    text += " It said: \(lastError)"
+                }
+            }
             DispatchQueue.main.async { r.done(text, true) }
         }
         if !waiting.isEmpty { startLocked(); pump() }

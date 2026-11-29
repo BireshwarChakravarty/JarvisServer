@@ -67,7 +67,13 @@ final class AudioEngine {
         engine.connect(player, to: engine.mainMixerNode, format: playFormat)
         installTap()
         engine.prepare()
-        try engine.start()
+        do {
+            try engine.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            if echoCancelling { try? input.setVoiceProcessingEnabled(false); echoCancelling = false }
+            throw error
+        }
         player.play()
         running = true
         if observer == nil {
@@ -111,6 +117,7 @@ final class AudioEngine {
 
     private func installTap() {
         let input = engine.inputNode
+        input.removeTap(onBus: 0)                     // installing over an existing tap is fatal
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
             Log.warn("audio", "no microphone input available")
