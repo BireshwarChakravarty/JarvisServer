@@ -12,11 +12,14 @@ between 14 and 23 November 2026 count as 1.0 to 1.30; everything below "2.0" is 
 JARVIS 3 is a new, native Mac app written in Swift. None of the Python version remains.
 
 - Hearing: Apple voice-processing echo cancellation, plus Apple's on-device speech recognition (SpeechAnalyzer on macOS 26+, SFSpeechRecognizer before that).
-- Wake word: spotted in the live transcript. Turns end on a natural pause, with longer patience after an unfinished phrase.
+- Wake word: spotted in the live transcript.
+- End of a request: needs the microphone to go quiet against the room's noise and the words to settle, with more patience after an unfinished phrase and when the recogniser runs behind. Then the recogniser is asked for the finished sentence, so the last word isn't lost.
 - Voice: Gemini Live (v1beta WebSocket) speech to speech, with tools, session resumption and barge-in. Falls back to Apple's best installed voice.
 - Brain: one long-lived Claude Code process (stream-json), with JARVIS's tools over MCP. Anything risky is confirmed out loud.
 - Tools: calendar, reminders, Messages, Music and Spotify, volume, apps, web, timers and alarms, weather, news, memory, Shortcuts and Mac status.
-- Size: about 3 MB, down from about 1 GB.
+- Size: a 1.6 MB app (1.5 MB download), down from about 1 GB.
+- Verified on GitHub's Mac through a virtual microphone: three spoken requests in a row heard whole and answered out loud, including one with a pause mid-sentence.
+- Not yet verified: the Gemini Live conversation itself. It needs the GEMINI_API_KEY repository secret for CI; if Gemini fails, JARVIS falls back to his on-device voice.
 - The installer removes what JARVIS 2 left behind, including its voice models.
 
 ## 2.0: talks like a person
