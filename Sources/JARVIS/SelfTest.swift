@@ -332,12 +332,23 @@ enum SelfTest {
         return pieces
     }
 
+    /// Asks for speech-recognition permission, but gives up after a few seconds (nobody can click
+    /// Allow on a test machine; if CI pre-approved it, the answer comes straight back).
+    static func speechAllowed() async -> Bool {
+        if SFSpeechRecognizer.authorizationStatus() == .authorized { return true }
+        let done = Flag(), ok = Flag()
+        SFSpeechRecognizer.requestAuthorization { s in if s == .authorized { ok.set() }; done.set() }
+        let end = Date().addingTimeInterval(8)
+        while !done.value && Date() < end { await sleep(0.2) }
+        return ok.value
+    }
+
     static func ears() async {
         let speech = await render("Jarvis, what time is it?")
         guard !speech.isEmpty else { record("ears", .fail, "couldn't synthesise test speech"); return }
         let pieces = asMic(speech, silence: 2.5)
         let t = Ears.make()
-        if t is LegacyTranscriber, SFSpeechRecognizer.authorizationStatus() != .authorized {
+        if t is LegacyTranscriber, !(await speechAllowed()) {
             // the permission prompt can't be answered on a headless test machine
             record("ears", .warn, "this Mac has no SpeechAnalyzer and speech recognition isn't permitted for a test process (\(SFSpeechRecognizer.authorizationStatus().rawValue))")
             return
@@ -379,7 +390,7 @@ enum SelfTest {
         }
         if !vpError.isEmpty { print("  voice processing unavailable here (\(vpError)); testing capture without it") }
         let t = Ears.make()
-        if t is LegacyTranscriber, SFSpeechRecognizer.authorizationStatus() != .authorized {
+        if t is LegacyTranscriber, !(await speechAllowed()) {
             record("mic-loop", .warn, "no SpeechAnalyzer and no speech permission for a test process"); a.stop(); return
         }
         var heard = ""

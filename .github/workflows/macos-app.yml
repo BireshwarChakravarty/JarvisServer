@@ -75,6 +75,7 @@ jobs:
               done
             done
           done
+          sudo killall tccd || true; killall tccd || true
 
       - name: Self-test inside the app
         timeout-minutes: 15

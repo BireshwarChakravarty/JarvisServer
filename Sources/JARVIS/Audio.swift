@@ -71,8 +71,16 @@ final class AudioEngine {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
-            if echoCancelling { try? input.setVoiceProcessingEnabled(false); echoCancelling = false }
-            throw error
+            guard echoCancelling else { throw error }
+            // some devices (and virtual machines) can't run voice processing: listen without it
+            Log.warn("audio", "voice processing couldn't start (\(error.localizedDescription)); listening without echo cancellation")
+            engine.stop()
+            try? input.setVoiceProcessingEnabled(false)
+            echoCancelling = false
+            engine.connect(player, to: engine.mainMixerNode, format: playFormat)
+            installTap()
+            engine.prepare()
+            try engine.start()
         }
         player.play()
         running = true
