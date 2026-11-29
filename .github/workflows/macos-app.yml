@@ -128,7 +128,11 @@ jobs:
           sleep 8                     # his answer and the follow-up window
           say -v Daniel "Jarvis, tell me something interesting."
           for i in $(seq 1 40); do grep -q "\[brain\] answer" "$LOG" && break; sleep 1; done
-          sleep 10
+          sleep 12
+          # a request with a long pause in the middle, after an unfinished phrase
+          say -v Daniel "Jarvis, remind me to [[slnc 1300]] call the bank tomorrow morning."
+          for i in $(seq 1 40); do [ "$(grep -c "\[brain\] answer" "$LOG")" -ge 2 ] && break; sleep 1; done
+          sleep 8
           echo "---- log ----"; cat "$LOG"
           osascript -e 'tell application id "com.jarvisassistant.jarvis" to quit' || true
           ok=1
@@ -136,7 +140,8 @@ jobs:
           check "heard the time request" 'grep -q "\[heard\].*time" "$LOG"'
           check "heard the whole second request, not cut off" 'grep -q "\[heard\].*something interesting" "$LOG"'
           check "the brain answered (streamed)" 'grep -q "\[brain\] answer (ok): Certainly" "$LOG"'
-          check "spoke both answers" 'test "$(grep -c "\[state\] Speaking" "$LOG")" -ge 2'
+          check "waited through a mid-sentence pause" 'grep -q "\[heard\].*call the bank" "$LOG"'
+          check "spoke all three answers" 'test "$(grep -c "\[state\] Speaking" "$LOG")" -ge 3'
           [ $ok = 1 ]
 
       - name: Launch test (the app starts, stays up, and quits when asked)

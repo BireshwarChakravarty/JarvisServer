@@ -100,13 +100,19 @@ public struct EndOfTurn: Sendable {
     /// microphone still hears speech means it's lagging. `finalSeen`: the recogniser marked the phrase
     /// complete, which allows a quicker end.
     /// `audioQuiet`: time since the microphone last heard voice; `textQuiet`: since the transcript last changed.
+    /// `lag`: how far the recogniser's words are running behind the audio (the last words arrived this long
+    /// after the speaker went quiet). A lagging recogniser may still be delivering the end of the sentence,
+    /// so the wait for settled words grows by that much (at most `maxLag`).
+    public var maxLag: TimeInterval = 2.5
+
     public func isDone(text: String, audioQuiet: TimeInterval, textQuiet: TimeInterval, turnLength: TimeInterval,
-                       finalSeen: Bool = false) -> Bool {
+                       finalSeen: Bool = false, lag: TimeInterval = 0) -> Bool {
         if turnLength >= maxTurn { return true }
         let g = gap(after: text)
-        if finalSeen && g == completeGap && audioQuiet >= 0.5 && textQuiet >= 0.3 { return true }
-        if audioQuiet >= g && textQuiet >= g { return true }
-        return textQuiet >= g + noisyRoomExtra
+        let behind = min(max(0, lag), maxLag)
+        if finalSeen && g == completeGap && audioQuiet >= 0.5 && textQuiet >= 0.3 + behind { return true }
+        if audioQuiet >= g && textQuiet >= g + behind { return true }
+        return textQuiet >= g + behind + noisyRoomExtra
     }
 
     public func isDone(text: String, silentFor: TimeInterval, turnLength: TimeInterval) -> Bool {

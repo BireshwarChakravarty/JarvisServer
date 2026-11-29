@@ -278,9 +278,11 @@ final class Conductor {
             }
             return
         }
-        if endOfTurn.isDone(text: cmd, audioQuiet: now.timeIntervalSince(audio.lastVoiceAt),
-                            textQuiet: now.timeIntervalSince(lastTextAt), turnLength: now.timeIntervalSince(turnStarted),
-                            finalSeen: phrase.isEmpty && !committed.isEmpty) {
+        let audioQuiet = now.timeIntervalSince(audio.lastVoiceAt), textQuiet = now.timeIntervalSince(lastTextAt)
+        let lag = lastTextAt.timeIntervalSince(audio.lastVoiceAt)        // > 0: words arrived after the voice stopped
+        if endOfTurn.isDone(text: cmd, audioQuiet: audioQuiet, textQuiet: textQuiet, turnLength: now.timeIntervalSince(turnStarted),
+                            finalSeen: phrase.isEmpty && !committed.isEmpty, lag: lag) {
+            Log.info("ears", String(format: "turn ended: quiet %.1f s, words still %.1f s, recogniser lag %.1f s", audioQuiet, textQuiet, max(0, lag)))
             resetHearing()
             submit(cmd)
         }

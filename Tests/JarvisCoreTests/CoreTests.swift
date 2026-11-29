@@ -46,6 +46,11 @@ final class WakeWordTests: XCTestCase {
         // the recogniser marked the phrase complete: a quicker end
         XCTAssertTrue(e.isDone(text: "what time is it", audioQuiet: 0.6, textQuiet: 0.4, turnLength: 2, finalSeen: true))
         XCTAssertFalse(e.isDone(text: "remind me to", audioQuiet: 0.6, textQuiet: 0.4, turnLength: 2, finalSeen: true))
+        // a recogniser running two seconds behind: "tell me something" arrived well after the speaker stopped,
+        // so "interesting" may still be coming
+        XCTAssertFalse(e.isDone(text: "tell me something", audioQuiet: 3.0, textQuiet: 1.0, turnLength: 4, lag: 2.1))
+        XCTAssertFalse(e.isDone(text: "tell me something", audioQuiet: 3.0, textQuiet: 1.0, turnLength: 4, finalSeen: true, lag: 2.1))
+        XCTAssertTrue(e.isDone(text: "tell me something interesting", audioQuiet: 4.5, textQuiet: 3.1, turnLength: 6, lag: 2.1))
         // a noisy room that never goes quiet still ends once the words stop for long enough
         XCTAssertTrue(e.isDone(text: "what's the weather", audioQuiet: 0, textQuiet: 2.6, turnLength: 5))
     }
