@@ -51,6 +51,9 @@ final class ToolKit {
     func confirmation(for name: String, _ a: JSON) -> String {
         switch name {
         case "messages_send": return "Shall I send \(a["to"]?.string ?? "them") this message: \(a["text"]?.string ?? "")?"
+        case "whatsapp_send": return "Shall I send \(a["to"]?.string ?? "them") this on WhatsApp: \(a["text"]?.string ?? "")?"
+        case "email_send": return "Shall I email \(a["to"]?.string ?? "them"), subject \(a["subject"]?.string ?? "none"): \(a["body"]?.string ?? "")?"
+        case "email_reply": return "Shall I send this reply: \(a["body"]?.string ?? "")?"
         case "quit_app": return "Shall I quit \(a["name"]?.string ?? "that app")? Anything unsaved could be lost."
         default: return "Shall I go ahead with \(name.replacingOccurrences(of: "_", with: " "))?"
         }
@@ -93,7 +96,53 @@ final class ToolKit {
         case "messages_send":
             return try await sendMessage(to: a["to"]?.string ?? "", text: a["text"]?.string ?? "")
         case "messages_read":
-            return try await readMessages(from: a["from"]?.string, count: a["count"]?.int ?? 5)
+            return try await readMessages(from: a["from"]?.string, count: a["count"]?.int ?? 5, unread: a["unread"]?.bool ?? false)
+        case "whatsapp_read":
+            let who = a["from"]?.string
+            var fr: [String] = []
+            if let who, !who.isEmpty { fr = await handleFragments(for: who) }
+            return try WhatsApp().read(from: who, count: a["count"]?.int ?? 5, unread: a["unread"]?.bool ?? false, fragments: fr)
+        case "whatsapp_send":
+            let to = a["to"]?.string ?? "", text = a["text"]?.string ?? ""
+            guard !text.isEmpty else { throw Problem("What should the message say?") }
+            let (h, name) = try await handle(for: to)
+            guard !h.contains("@") else { throw Problem("WhatsApp needs a phone number for \(name).") }
+            return try await WhatsApp().send(phone: WhatsApp.international(h, region: Settings.shared.newsRegion), name: name, text: text)
+        case "email_list":
+            let q = a["query"]?.string
+            let unread = a["unread"]?.bool ?? (q == nil || q!.isEmpty)
+            let n = a["count"]?.int ?? 5
+            switch Settings.shared.emailProvider {
+            case "gmail": return Mail.describe(try await Gmail.shared.list(query: q, unread: unread, count: n), unreadOnly: unread)
+            case "mailspring": return Mail.describe(try Mailspring().list(query: q, unread: unread, count: n), unreadOnly: unread)
+            default: throw Problem(ToolKit.noEmail)
+            }
+        case "email_read":
+            let id = a["id"]?.string ?? ""
+            let (m, body): (Mail.Summary, String)
+            switch Settings.shared.emailProvider {
+            case "gmail": (m, body) = try await Gmail.shared.read(id: id)
+            case "mailspring": (m, body) = try Mailspring().read(id: id)
+            default: throw Problem(ToolKit.noEmail)
+            }
+            return "From \(m.from), \(m.date). Subject: \(m.subject).\n\n\(body.prefix(4000))"
+        case "email_send":
+            let to = try await emailAddress(a["to"]?.string ?? "")
+            let subject = a["subject"]?.string ?? "", body = a["body"]?.string ?? ""
+            switch Settings.shared.emailProvider {
+            case "gmail": try await Gmail.shared.send(to: to, subject: subject, body: body); return "Sent to \(to)."
+            case "mailspring": return try await Mailspring().compose(to: to, subject: subject, body: body)
+            default: throw Problem(ToolKit.noEmail)
+            }
+        case "email_reply":
+            let id = a["id"]?.string ?? "", body = a["body"]?.string ?? ""
+            switch Settings.shared.emailProvider {
+            case "gmail": return try await Gmail.shared.reply(id: id, body: body)
+            case "mailspring":
+                let (m, _) = try Mailspring().read(id: id)
+                return try await Mailspring().compose(to: Mail.address(m.from), subject: Mail.replySubject(m.subject), body: body)
+            default: throw Problem(ToolKit.noEmail)
+            }
         case "music":
             return try music(a["action"]?.string ?? "", query: a["query"]?.string)
         case "volume":
@@ -328,48 +377,87 @@ final class ToolKit {
         throw Problem("Messages couldn't send that to \(name).")
     }
 
-    func readMessages(from who: String?, count: Int) async throws -> String {
-        let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages/chat.db").path
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            sqlite3_close(db)
-            throw Problem("I can't read your messages without Full Disk Access. Turn it on for JARVIS in System Settings › Privacy & Security › Full Disk Access.")
+    /// Every number and email a contact has, as fragments to match message handles against
+    /// (the last nine digits of a phone number, so +91 98… and 098… both match).
+    func handleFragments(for who: String) async -> [String] {
+        let w = who.trimmingCharacters(in: .whitespaces)
+        if w.contains("@") { return [w.lowercased()] }
+        if w.filter(\.isNumber).count >= 7 { return [String(w.filter(\.isNumber).suffix(9))] }
+        // reading only: use Contacts if already allowed, never stop to ask (a name still matches chat names)
+        guard CNContactStore.authorizationStatus(for: .contacts) == .authorized else { return [] }
+        let keys = [CNContactPhoneNumbersKey, CNContactEmailAddressesKey] as [CNKeyDescriptor]
+        let found = (try? contacts.unifiedContacts(matching: CNContact.predicateForContacts(matchingName: w), keysToFetch: keys)) ?? []
+        var out: [String] = []
+        for c in found.prefix(3) {
+            out += c.phoneNumbers.map { String($0.value.stringValue.filter(\.isNumber).suffix(9)) }.filter { $0.count >= 7 }
+            out += c.emailAddresses.map { ($0.value as String).lowercased() }
         }
+        return Array(Set(out))
+    }
+
+    static let noEmail = "Email isn't set up yet. Choose Gmail or Mailspring under Settings › Messages."
+
+    /// An email address for a name ("Priya") or an address as given.
+    func emailAddress(_ who: String) async throws -> String {
+        let w = who.trimmingCharacters(in: .whitespaces)
+        if w.contains("@") { return w }
+        guard await contactsAccess() else { throw Problem("I need access to Contacts to find \(w)'s email address.") }
+        let keys = [CNContactGivenNameKey, CNContactFamilyNameKey, CNContactEmailAddressesKey] as [CNKeyDescriptor]
+        let found = (try? contacts.unifiedContacts(matching: CNContact.predicateForContacts(matchingName: w), keysToFetch: keys)) ?? []
+        guard let e = found.lazy.compactMap({ $0.emailAddresses.first?.value as String? }).first else {
+            throw Problem("I couldn't find an email address for \(w) in your contacts.")
+        }
+        return e
+    }
+
+    func readMessages(from who: String?, count: Int, unread: Bool = false) async throws -> String {
+        let noAccess = "I can't read your messages without Full Disk Access. Turn it on for JARVIS in System Settings › Privacy & Security › Full Disk Access."
+        let path = ProcessInfo.processInfo.environment["JARVIS_MESSAGES_DB"]
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages/chat.db").path
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { sqlite3_close(db); throw Problem(noAccess) }
         defer { sqlite3_close(db) }
-        var filter = ""
-        var handleFilter: String?
+        var binds: [String] = []
+        var conditions = ["m.is_from_me = 0", "m.associated_message_type = 0"]
+        if unread { conditions.append("m.is_read = 0") }
         if let who, !who.isEmpty {
-            let digits = (try? await handle(for: who).handle) ?? who
-            handleFilter = String(digits.filter { $0.isNumber || $0 == "@" || $0.isLetter || $0 == "." }.suffix(10))
-            filter = "AND h.id LIKE ?"
+            let frags = await handleFragments(for: who)
+            var any = frags.map { _ in "h.id LIKE ?" }
+            binds += frags.map { "%\($0)%" }
+            any.append("c.display_name LIKE ?")                    // a group chat by its name
+            binds.append("%\(who)%")
+            conditions.append("(" + any.joined(separator: " OR ") + ")")
         }
         let sql = """
-        SELECT m.text, m.attributedBody, h.id, m.date FROM message m LEFT JOIN handle h ON m.handle_id = h.ROWID
-        WHERE m.is_from_me = 0 AND m.associated_message_type = 0 \(filter) ORDER BY m.date DESC LIMIT ?
+        SELECT m.text, m.attributedBody, h.id, m.date, c.display_name FROM message m
+        LEFT JOIN handle h ON m.handle_id = h.ROWID
+        LEFT JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
+        LEFT JOIN chat c ON c.ROWID = cmj.chat_id
+        WHERE \(conditions.joined(separator: " AND ")) ORDER BY m.date DESC LIMIT ?
         """
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-            throw Problem("I can't read your messages without Full Disk Access. Turn it on for JARVIS in System Settings › Privacy & Security › Full Disk Access.")
-        }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { throw Problem(noAccess) }
         defer { sqlite3_finalize(stmt) }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         var idx: Int32 = 1
-        if let hf = handleFilter { sqlite3_bind_text(stmt, idx, "%\(hf)%", -1, transient); idx += 1 }
+        for b in binds { sqlite3_bind_text(stmt, idx, b, -1, transient); idx += 1 }
         sqlite3_bind_int(stmt, idx, Int32(max(1, min(count, 20))))
         var lines: [String] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             var text = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? ""
             if text.isEmpty, let blob = sqlite3_column_blob(stmt, 1) {
-                let n = Int(sqlite3_column_bytes(stmt, 1))
-                text = ToolKit.textFromAttributedBody(Data(bytes: blob, count: n)) ?? ""
+                text = ToolKit.textFromAttributedBody(Data(bytes: blob, count: Int(sqlite3_column_bytes(stmt, 1)))) ?? ""
             }
+            if text.isEmpty { continue }
             let sender = sqlite3_column_text(stmt, 2).map { String(cString: $0) } ?? "unknown"
             let raw = sqlite3_column_int64(stmt, 3)
             let date = Date(timeIntervalSinceReferenceDate: raw > 10_000_000_000 ? Double(raw) / 1e9 : Double(raw))
-            if text.isEmpty { continue }
-            lines.append("\(Clock.day(date)) \(Clock.time(date)) from \(contactName(sender) ?? sender): \(text)")
+            let group = sqlite3_column_text(stmt, 4).map { String(cString: $0) } ?? ""
+            let name = contactName(sender) ?? sender
+            lines.append("\(Clock.day(date)) \(Clock.time(date)) from \(name)\(group.isEmpty ? "" : " in \(group)"): \(text)")
         }
-        return lines.isEmpty ? "No recent messages\(who.map { " from \($0)" } ?? "")." : lines.joined(separator: "\n")
+        if lines.isEmpty { return "No \(unread ? "unread " : "")messages\(who.map { " from \($0)" } ?? "")." }
+        return lines.joined(separator: "\n")
     }
 
     /// Newer macOS keeps message text inside a serialised attributed string.

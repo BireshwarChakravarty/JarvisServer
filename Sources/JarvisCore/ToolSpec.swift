@@ -118,8 +118,28 @@ public enum Tools {
         ToolSpec("messages_send", "Send an iMessage or SMS through the Messages app. Read the message back to the user and get a yes first.",
                  params: ["to": str("Contact name, phone number or email"), "text": str("The message")],
                  required: ["to", "text"], risky: true),
-        ToolSpec("messages_read", "Recent incoming messages from the Messages app (needs Full Disk Access).",
-                 params: ["from": str("Optional contact name or number"), "count": int("How many, default 5")]),
+        ToolSpec("messages_read", "Recent incoming iMessages and texts from the Messages app (needs Full Disk Access).",
+                 params: ["from": str("Optional contact name or number"), "count": int("How many, default 5"),
+                          "unread": bool("Only unread messages")]),
+
+        // WhatsApp (the WhatsApp Mac app)
+        ToolSpec("whatsapp_read", "Recent incoming WhatsApp messages from the WhatsApp Mac app.",
+                 params: ["from": str("Optional contact or group name"), "count": int("How many, default 5"),
+                          "unread": bool("Only chats with unread messages")]),
+        ToolSpec("whatsapp_send", "Send a WhatsApp message to a contact through the WhatsApp Mac app. Read it back and get a yes first.",
+                 params: ["to": str("Contact name or phone number"), "text": str("The message")], required: ["to", "text"], risky: true),
+
+        // email (Gmail or Mailspring, chosen in Settings)
+        ToolSpec("email_list", "The user's email: unread in the inbox by default, or matching a search.",
+                 params: ["query": str("Optional search, e.g. 'from:priya' or 'invoice'"), "unread": bool("Only unread, default true when no query"),
+                          "count": int("How many, default 5")]),
+        ToolSpec("email_read", "The full text of one email, by the id from email_list.",
+                 params: ["id": str("Email id")], required: ["id"]),
+        ToolSpec("email_send", "Send a new email. Read the recipient, subject and message back and get a yes first.",
+                 params: ["to": str("Email address or contact name"), "subject": str("Subject"), "body": str("The message")],
+                 required: ["to", "subject", "body"], risky: true),
+        ToolSpec("email_reply", "Reply to an email, by the id from email_list. Read the reply back and get a yes first.",
+                 params: ["id": str("Email id"), "body": str("The reply")], required: ["id", "body"], risky: true),
 
         // music and sound
         ToolSpec("music", "Control the Music app (or Spotify if it is playing).",

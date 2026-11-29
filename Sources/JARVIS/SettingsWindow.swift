@@ -52,6 +52,11 @@ final class SettingsModel: ObservableObject {
     @Published var testing = false
     @Published var loginItem = SMAppService.mainApp.status == .enabled
     @Published var perms: [String: Bool] = [:]
+    @Published var emailProvider = Settings.shared.emailProvider { didSet { Settings.shared.emailProvider = emailProvider } }
+    @Published var gmailId = Gmail.shared.clientId
+    @Published var gmailSecret = ""
+    @Published var gmailStatus = Gmail.shared.signedIn ? "Signed in." : "Not signed in."
+    @Published var signingIn = false
     @Published var theme = Settings.shared.theme
     @Published var popUp = Settings.shared.popUp
     @Published var hotkey = Settings.shared.hotkey
@@ -64,7 +69,10 @@ final class SettingsModel: ObservableObject {
             "Calendars": EKEventStore.authorizationStatus(for: .event) == .fullAccess,
             "Reminders": EKEventStore.authorizationStatus(for: .reminder) == .fullAccess,
             "Contacts": CNContactStore.authorizationStatus(for: .contacts) == .authorized,
-            "Full Disk Access": FileManager.default.isReadableFile(atPath: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages/chat.db").path),
+            "Full Disk Access": ReadOnlyDB(path: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages/chat.db").path) != nil,
+            "Accessibility": Accessibility.trusted,
+            "WhatsApp data": ReadOnlyDB(path: WhatsApp.databasePath) != nil,
+            "Mailspring data": ReadOnlyDB(path: Mailspring.databasePath) != nil,
         ]
     }
 }
@@ -80,6 +88,7 @@ struct SettingsView: View {
             voiceTab.tabItem { Label("Voice", systemImage: "waveform") }
             brainTab.tabItem { Label("Brain", systemImage: "brain") }
             permissionsTab.tabItem { Label("Permissions", systemImage: "lock.shield") }
+            messagesTab.tabItem { Label("Messages", systemImage: "envelope") }
             lookTab.tabItem { Label("Look", systemImage: "circle.hexagongrid") }
             generalTab.tabItem { Label("General", systemImage: "gearshape") }
         }
@@ -222,7 +231,10 @@ struct SettingsView: View {
                 permissionRow("Contacts", "To find who to message.", "Privacy_Contacts") {
                     Task { _ = await conductor.tools.contactsAccess(); await MainActor.run { m.refreshPermissions() } }
                 }
-                permissionRow("Full Disk Access", "Only to read your recent messages.", "Privacy_AllFiles", request: nil)
+                permissionRow("Full Disk Access", "Only to read your messages, WhatsApp and Mailspring mail.", "Privacy_AllFiles", request: nil)
+                permissionRow("Accessibility", "Only to press Send in WhatsApp and Mailspring.", "Privacy_Accessibility") {
+                    Accessibility.ask(); m.refreshPermissions()
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Automation").font(.headline)
                     Text("macOS asks the first time JARVIS controls Music, Messages or System Events. If you said no, turn JARVIS on under Automation.")
@@ -253,6 +265,76 @@ struct SettingsView: View {
 
     private func openPrivacy(_ pane: String) {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(url) }
+    }
+
+    // MARK: messages
+
+    private var messagesTab: some View {
+        Form {
+            Section("Email") {
+                Picker("Email", selection: $m.emailProvider) {
+                    Text("Not set up").tag("")
+                    Text("Gmail").tag("gmail")
+                    Text("Mailspring").tag("mailspring")
+                }
+                .pickerStyle(.segmented)
+                if m.emailProvider == "gmail" { gmailSection }
+                if m.emailProvider == "mailspring" {
+                    statusLine(Mailspring.installed, Mailspring.installed ? "Mailspring is installed." : "Mailspring isn't installed.")
+                    statusLine(m.perms["Mailspring data"] == true, m.perms["Mailspring data"] == true ? "JARVIS can read your Mailspring mail." : "To read your mail, JARVIS needs Full Disk Access (Permissions tab).")
+                    Text("Mailspring can't be told to send by another app, so JARVIS opens a ready-to-send draft and, with Accessibility allowed, presses Send for you, then checks it went.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Section("WhatsApp") {
+                statusLine(WhatsApp.installed, WhatsApp.installed ? "WhatsApp for Mac is installed." : "Install WhatsApp from the Mac App Store and sign in.")
+                statusLine(m.perms["WhatsApp data"] == true, m.perms["WhatsApp data"] == true ? "JARVIS can read your WhatsApp messages." : "To read WhatsApp, JARVIS needs Full Disk Access (Permissions tab).")
+                statusLine(m.perms["Accessibility"] == true, m.perms["Accessibility"] == true ? "JARVIS can press Send in WhatsApp." : "To send by himself, JARVIS needs Accessibility (Permissions tab).")
+                Text("JARVIS reads WhatsApp messages and sends to people (not groups yet), always asking you first.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("iMessage and texts") {
+                statusLine(m.perms["Full Disk Access"] == true, m.perms["Full Disk Access"] == true ? "JARVIS can read your messages." : "To read messages, JARVIS needs Full Disk Access (Permissions tab).")
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { m.refreshPermissions() }
+    }
+
+    private func statusLine(_ ok: Bool, _ text: String) -> some View {
+        Label(text, systemImage: ok ? "checkmark.circle.fill" : "exclamationmark.circle")
+            .foregroundStyle(ok ? Color.green : Color.orange)
+    }
+
+    @ViewBuilder private var gmailSection: some View {
+        Text("JARVIS uses your own free Google Cloud credentials (a “Desktop app” OAuth client). The Setup Guide walks through making them in about five minutes.")
+            .font(.callout).foregroundStyle(.secondary)
+        TextField("Client ID", text: $m.gmailId)
+        SecureField(Gmail.shared.clientSecret.isEmpty ? "Client secret" : "Client secret (saved)", text: $m.gmailSecret)
+        HStack {
+            Button("Save") {
+                Gmail.shared.saveCredentials(id: m.gmailId, secret: m.gmailSecret.isEmpty ? Gmail.shared.clientSecret : m.gmailSecret)
+                m.gmailSecret = ""
+                m.gmailStatus = "Saved. Now sign in."
+            }
+            .disabled(m.gmailId.trimmingCharacters(in: .whitespaces).isEmpty)
+            Button(m.signingIn ? "Waiting for the browser…" : "Sign in with Google") {
+                m.signingIn = true
+                m.gmailStatus = "Finish signing in in your browser."
+                Task {
+                    do {
+                        let who = try await Gmail.shared.signIn()
+                        await MainActor.run { m.gmailStatus = "Signed in as \(who)."; m.signingIn = false }
+                    } catch {
+                        await MainActor.run { m.gmailStatus = error.localizedDescription; m.signingIn = false }
+                    }
+                }
+            }
+            .disabled(m.signingIn || Gmail.shared.clientId.isEmpty)
+            if Gmail.shared.signedIn { Button("Sign out") { Gmail.shared.signOut(); m.gmailStatus = "Signed out." } }
+        }
+        Text(m.gmailStatus).font(.callout).foregroundStyle(.secondary)
+        Link("Open Google Cloud console", destination: URL(string: "https://console.cloud.google.com/auth/clients")!)
     }
 
     // MARK: look

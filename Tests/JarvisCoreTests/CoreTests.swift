@@ -280,3 +280,43 @@ final class HUDDataTests: XCTestCase {
         XCTAssertEqual(old.entries.count, 0)
     }
 }
+
+final class MailTests: XCTestCase {
+    func testBuildsAMessageAnyServerAccepts() {
+        let m = Mail.message(to: "Priya <priya@example.com>", subject: "Dinner — Friday?", body: "Shall we say 20:00?\nJ", inReplyTo: "<abc@mail>")
+        XCTAssertTrue(m.contains("To: Priya <priya@example.com>\r\n"))
+        XCTAssertTrue(m.contains("Subject: =?UTF-8?B?"))                      // the dash isn't ASCII
+        XCTAssertTrue(m.contains("In-Reply-To: <abc@mail>\r\nReferences: <abc@mail>"))
+        let body = m.components(separatedBy: "\r\n\r\n")[1].replacingOccurrences(of: "\r\n", with: "")
+        XCTAssertEqual(String(decoding: Data(base64Encoded: body)!, as: UTF8.self), "Shall we say 20:00?\nJ")
+        XCTAssertFalse(Mail.base64url(Data([0xfb, 0xff, 0xfe])).contains("+"))
+        XCTAssertEqual(Mail.fromBase64url(Mail.base64url(Data("hello?".utf8))), Data("hello?".utf8))
+        XCTAssertEqual(Mail.replySubject("Re: x"), "Re: x")
+        XCTAssertEqual(Mail.replySubject("x"), "Re: x")
+        XCTAssertEqual(Mail.address("Priya <p@x.com>"), "p@x.com")
+        XCTAssertEqual(Mail.address("p@x.com"), "p@x.com")
+    }
+
+    func testReadsGmail() {
+        let list = #"{"messages":[{"id":"m1","threadId":"t1"},{"id":"m2","threadId":"t2"}],"resultSizeEstimate":2}"#
+        XCTAssertEqual(Mail.gmailIds(Data(list.utf8)), ["m1", "m2"])
+        let msg = #"{"id":"m1","threadId":"t1","labelIds":["UNREAD","INBOX"],"snippet":"See you at 8 &amp; don&#39;t be late","payload":{"headers":[{"name":"From","value":"\"Priya Sharma\" <priya@example.com>"},{"name":"Subject","value":"Dinner"},{"name":"Message-ID","value":"<x@y>"}]}}"#
+        let s = Mail.gmailSummary(Data(msg.utf8))!
+        XCTAssertEqual(s.sender, "Priya Sharma")
+        XCTAssertEqual(s.snippet, "See you at 8 & don't be late")
+        XCTAssertTrue(s.unread)
+        XCTAssertEqual(s.messageId, "<x@y>")
+        let full = #"{"payload":{"mimeType":"multipart/alternative","parts":[{"mimeType":"text/html","body":{"data":"\#(Mail.base64url(Data("<p>Hi</p>".utf8)))"}},{"mimeType":"text/plain","body":{"data":"\#(Mail.base64url(Data("Hi there".utf8)))"}}]}}"#
+        XCTAssertEqual(Mail.gmailBody(Data(full.utf8)), "Hi there")
+        XCTAssertTrue(Mail.describe([s], unreadOnly: true).contains("From Priya Sharma: Dinner (unread)"))
+    }
+
+    func testOAuthPieces() {
+        let u = OAuth.authorizeURL(clientId: "cid", redirect: "http://127.0.0.1:5000", challenge: "abc", state: "s1").absoluteString
+        XCTAssertTrue(u.contains("code_challenge_method=S256")); XCTAssertTrue(u.contains("access_type=offline"))
+        let r = OAuth.codeFromRedirect("GET /?state=s1&code=4%2F0Ab&scope=x HTTP/1.1")
+        XCTAssertEqual(r.code, "4/0Ab"); XCTAssertEqual(r.state, "s1"); XCTAssertNil(r.error)
+        XCTAssertEqual(String(decoding: OAuth.form([("a", "x y/z")]), as: UTF8.self), "a=x%20y%2Fz")
+        XCTAssertEqual(OAuth.tokens(Data(#"{"access_token":"A","expires_in":3599,"refresh_token":"R"}"#.utf8))?.refresh, "R")
+    }
+}
