@@ -279,7 +279,8 @@ final class Conductor {
             return
         }
         if endOfTurn.isDone(text: cmd, audioQuiet: now.timeIntervalSince(audio.lastVoiceAt),
-                            textQuiet: now.timeIntervalSince(lastTextAt), turnLength: now.timeIntervalSince(turnStarted)) {
+                            textQuiet: now.timeIntervalSince(lastTextAt), turnLength: now.timeIntervalSince(turnStarted),
+                            finalSeen: phrase.isEmpty && !committed.isEmpty) {
             resetHearing()
             submit(cmd)
         }

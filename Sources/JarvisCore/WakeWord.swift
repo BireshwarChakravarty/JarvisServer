@@ -91,18 +91,21 @@ public struct EndOfTurn: Sendable {
         return completeGap
     }
 
-    /// How long the words must have stopped changing: the recogniser's text lags the audio, so a
-    /// quiet room with text still arriving means it is catching up, not that the speaker stopped.
-    public var textSettle: TimeInterval = 0.6
     /// If the microphone never goes quiet (a noisy room), give up waiting this long after the words stop.
     public var noisyRoomExtra: TimeInterval = 1.6
 
-    /// Done when the room has been quiet long enough for how the words end, and the words have settled.
+    /// Done when BOTH the room and the words have been still for the pause that fits how the words end.
+    /// The recogniser's text can run a second or more behind the audio, so neither alone is enough:
+    /// a quiet room with words still arriving means it's catching up; a pause in the words while the
+    /// microphone still hears speech means it's lagging. `finalSeen`: the recogniser marked the phrase
+    /// complete, which allows a quicker end.
     /// `audioQuiet`: time since the microphone last heard voice; `textQuiet`: since the transcript last changed.
-    public func isDone(text: String, audioQuiet: TimeInterval, textQuiet: TimeInterval, turnLength: TimeInterval) -> Bool {
+    public func isDone(text: String, audioQuiet: TimeInterval, textQuiet: TimeInterval, turnLength: TimeInterval,
+                       finalSeen: Bool = false) -> Bool {
         if turnLength >= maxTurn { return true }
         let g = gap(after: text)
-        if audioQuiet >= g && textQuiet >= textSettle { return true }
+        if finalSeen && g == completeGap && audioQuiet >= 0.5 && textQuiet >= 0.3 { return true }
+        if audioQuiet >= g && textQuiet >= g { return true }
         return textQuiet >= g + noisyRoomExtra
     }
 
