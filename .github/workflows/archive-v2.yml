@@ -65,11 +65,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES="The last working JARVIS 2 (the Python app), release $V2_VERSION, built from commit ${V2_COMMIT::7}, kept for reference after JARVIS 3 was rebuilt from scratch. Install with: curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/jarvis-v2-final/install-v2.sh | bash  — note this replaces JARVIS 3 in /Applications (they share a name and identity). The source code is attached to this release by GitHub."
+          # the tag first, pushed with git (as the main release does); the API won't create it here
+          git tag -f "$TAG" "$V2_COMMIT"
+          git push -f origin "refs/tags/$TAG"
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --title "JARVIS $V2_VERSION (JARVIS 2, archived)" --notes "$NOTES" --latest=false
             gh release upload "$TAG" -R "$GITHUB_REPOSITORY" archive/* --clobber
           else
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$V2_COMMIT" --title "JARVIS $V2_VERSION (JARVIS 2, archived)" \
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "JARVIS $V2_VERSION (JARVIS 2, archived)" \
               --notes "$NOTES" --latest=false archive/*
           fi
           gh release view "$TAG" -R "$GITHUB_REPOSITORY"
