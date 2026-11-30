@@ -40,6 +40,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSContactsUsageDescription</key><string>JARVIS finds the people you ask him to message.</string>
   <key>NSAppleEventsUsageDescription</key><string>JARVIS controls Music, Messages and your Mac's settings when you ask.</string>
   <key>NSCameraUsageDescription</key><string>JARVIS can recognise you and your gestures when you turn that on.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>JARVIS answers your iPhone over your home network when you turn on the iPhone companion.</string>
   <key>NSLocationUsageDescription</key><string>JARVIS uses your location for local weather.</string>
 </dict>
 </plist>

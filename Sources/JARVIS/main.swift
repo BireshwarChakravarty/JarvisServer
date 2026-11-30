@@ -46,6 +46,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Camera.shared.onPresence = { [weak self] e in self?.conductor.presence(e) }
         Camera.shared.onGesture = { [weak self] g in self?.conductor.gesture(g) }
         if Settings.shared.camera { Camera.shared.start() }
+        Companion.shared.answer = { [weak c = conductor] text in await c?.ask(text) ?? "JARVIS isn't ready." }
+        Companion.shared.history = { [weak c = conductor] in c?.history.entries ?? [] }
+        if Settings.shared.companion { try? Companion.shared.start() }
         sync()
 
         if CommandLine.arguments.contains("--show-hud") { windows.showHUD() }
@@ -98,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ note: Notification) {
+        Companion.shared.stop()
         conductor.brain.stop()
         conductor.audio.stop()
         Log.info("app", "JARVIS closed")

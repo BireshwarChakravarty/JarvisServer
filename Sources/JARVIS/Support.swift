@@ -128,6 +128,9 @@ final class Settings {
     // 3.6 home
     var homeFolder: String { get { d.string(forKey: "homeFolder") ?? "Home" } set { d.set(newValue, forKey: "homeFolder") } }
 
+    // 3.7 iPhone companion (off until switched on)
+    var companion: Bool { get { d.bool(forKey: "companion") } set { d.set(newValue, forKey: "companion") } }
+
     // the look (3.1)
     var theme: String { get { d.string(forKey: "theme") ?? "dotmatrix" } set { d.set(newValue, forKey: "theme") } }
     var popUp: Bool { get { d.object(forKey: "popUp") as? Bool ?? true } set { d.set(newValue, forKey: "popUp") } }

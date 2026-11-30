@@ -74,6 +74,10 @@ final class SettingsModel: ObservableObject {
     @Published var hotkey = Settings.shared.hotkey
     @Published var sounds = Settings.shared.sounds
     @Published var boot = Settings.shared.bootSequence
+    @Published var companion = Settings.shared.companion
+    @Published var companionHost = ""
+    @Published var companionStatus = ""
+    @Published var pairing = 0                     // bumps when the pairing code changes
 
     func refreshPermissions() {
         perms = [
@@ -105,6 +109,7 @@ struct SettingsView: View {
             cameraTab.tabItem { Label("Camera", systemImage: "camera") }
             permissionsTab.tabItem { Label("Permissions", systemImage: "lock.shield") }
             messagesTab.tabItem { Label("Messages", systemImage: "envelope") }
+            phoneTab.tabItem { Label("iPhone", systemImage: "iphone") }
             lookTab.tabItem { Label("Look", systemImage: "circle.hexagongrid") }
             generalTab.tabItem { Label("General", systemImage: "gearshape") }
         }
@@ -406,6 +411,57 @@ struct SettingsView: View {
                     Toggle("Hand gestures", isOn: Binding(get: { m.cameraGestures }, set: { m.cameraGestures = $0; Settings.shared.cameraGestures = $0 }))
                     Text("✋ Open palm: stop talking. 👍 Thumb up: yes. 👎 Thumb down: no. Hold the gesture for half a second.")
                         .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    // MARK: iPhone companion
+
+    private var phoneTab: some View {
+        let (local, tail) = Companion.addresses()
+        let hosts = tail + local
+        let host = hosts.contains(m.companionHost) ? m.companionHost : (hosts.first ?? "")
+        return Form {
+            Section("iPhone companion") {
+                Toggle("Let my iPhone talk to JARVIS", isOn: Binding(get: { m.companion }, set: { on in
+                    m.companion = on; Settings.shared.companion = on
+                    if on {
+                        do { try Companion.shared.start(); m.companionStatus = "" }
+                        catch { m.companionStatus = error.localizedDescription; m.companion = false; Settings.shared.companion = false }
+                    } else { Companion.shared.stop() }
+                }))
+                Text("JARVIS serves a small page to your phone: type, or tap the microphone on the keyboard to dictate, and the answer appears there (and can be read aloud on the phone). Only a phone that scanned this code can use it.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if !m.companionStatus.isEmpty { Label(m.companionStatus, systemImage: "exclamationmark.circle").foregroundStyle(.orange) }
+            }
+            if m.companion {
+                Section("Pair your iPhone") {
+                    if hosts.isEmpty {
+                        Text("This Mac isn't on a network right now.").foregroundStyle(.orange)
+                    } else {
+                        if hosts.count > 1 {
+                            Picker("Address", selection: Binding(get: { host }, set: { m.companionHost = $0 })) {
+                                ForEach(hosts, id: \.self) { h in Text(h.hasPrefix("100.") ? "\(h) (Tailscale: works anywhere)" : "\(h) (home network)").tag(h) }
+                            }
+                        }
+                        let url = m.pairing >= 0 ? Companion.shared.url(host: host) : ""
+                        HStack(alignment: .top, spacing: 16) {
+                            if let img = Companion.qr(url) {
+                                Image(nsImage: img).interpolation(.none).resizable().frame(width: 180, height: 180)
+                                    .padding(8).background(Color.white).clipShape(RoundedRectangle(cornerRadius: 8))
+                            }
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("1. Open the Camera on your iPhone and point it at the code.")
+                                Text("2. Open the link in Safari.")
+                                Text("3. Share › Add to Home Screen, for a JARVIS app icon.")
+                                Text(host.hasPrefix("100.") ? "With Tailscale on both, it works from anywhere." : "Your phone must be on the same Wi-Fi. Install Tailscale on both to use it anywhere.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }.font(.callout)
+                        }
+                    }
+                    Button("New pairing code (unpairs other phones)") { Companion.shared.newToken(); m.pairing += 1 }
                 }
             }
         }

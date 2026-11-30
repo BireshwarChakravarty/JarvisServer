@@ -435,6 +435,28 @@ final class Conductor {
         })
     }
 
+    /// A request from the iPhone companion: answered in text for the phone, not spoken on the Mac.
+    func ask(_ raw: String) async -> String {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "" }
+        Log.info("phone", text)
+        let answer: String
+        if let q = QuickIntent.parse(text) {
+            answer = await quick(q)
+        } else {
+            let (a, isError) = await brain.ask("[Sent from my iPhone; I may not be at the Mac, so answer in text and don't ask out loud.] " + text)
+            if isError { Log.warn("brain", a) }
+            answer = SpeechText.clean(a)
+        }
+        await MainActor.run {
+            history.add(.init(you: text, jarvis: answer, via: "phone"))
+            lastHeard = text
+            lastSaid = answer
+            changed()
+        }
+        return answer
+    }
+
     private func quick(_ q: QuickIntent) async -> String {
         func t(_ name: String, _ args: JSON) async -> String { await tools.run(name, args, caller: .local).0 }
         switch q {

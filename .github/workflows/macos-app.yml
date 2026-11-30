@@ -121,6 +121,9 @@ jobs:
           defaults write com.jarvisassistant.jarvis welcomed -bool true
           defaults write com.jarvisassistant.jarvis bootSequence -bool false    # no greeting over the test speech
           defaults write com.jarvisassistant.jarvis briefing -bool false        # nor a morning briefing
+          defaults write com.jarvisassistant.jarvis companion -bool true        # the iPhone companion, asked over HTTP below
+          TOK="ci-pairing-code-$(openssl rand -hex 12)"
+          defaults write com.jarvisassistant.jarvis companionToken "$TOK"
           open --env JARVIS_CLAUDE_PATH="$RUNNER_TEMP/claude" dist/JARVIS.app
           for i in $(seq 1 60); do grep -q "listening with\|couldn't start listening" "$LOG" && break; sleep 1; done
           grep -E "audio|ears|ERROR" "$LOG" || true
@@ -135,6 +138,10 @@ jobs:
           say -v Daniel "Jarvis, remind me to [[slnc 1300]] call the bank tomorrow morning."
           for i in $(seq 1 40); do [ "$(grep -c "\[brain\] answer" "$LOG")" -ge 2 ] && break; sleep 1; done
           sleep 8
+          # the iPhone companion: the same brain, asked from a "phone" over the network
+          PHONE=$(curl -s -m 40 -H "X-Jarvis-Token: $TOK" -H "Content-Type: application/json" -d '{"text":"tell me a fact"}' http://127.0.0.1:7700/api/ask || true)
+          UNPAIRED=$(curl -s -o /dev/null -w "%{http_code}" -m 10 -H "Content-Type: application/json" -d '{"text":"hi"}' http://127.0.0.1:7700/api/ask || true)
+          echo "phone answer: $PHONE (unpaired: $UNPAIRED)"
           echo "---- log ----"; cat "$LOG"
           osascript -e 'tell application id "com.jarvisassistant.jarvis" to quit' || true
           ok=1
@@ -144,6 +151,8 @@ jobs:
           check "the brain answered (streamed)" 'grep -q "\[brain\] answer (ok): Certainly" "$LOG"'
           check "waited through a mid-sentence pause" 'grep -q "\[heard\].*call the bank" "$LOG"'
           check "spoke all three answers" 'test "$(grep -c "\[state\] Speaking" "$LOG")" -ge 3'
+          check "answered the iPhone companion" 'echo "$PHONE" | grep -q "Octopuses"'
+          check "refused an unpaired phone" 'test "$UNPAIRED" = 401'
           [ $ok = 1 ]
 
       - name: Launch test (the app starts, stays up, and quits when asked)
@@ -196,6 +205,17 @@ jobs:
             gh release upload "$TAG" dist/JARVIS-macOS-AppleSilicon.zip dist/SHA256SUMS.txt --clobber
           else
             gh release create "$TAG" --title "JARVIS $JARVIS_VERSION" --notes "$NOTES" --latest \
+              dist/JARVIS-macOS-AppleSilicon.zip dist/SHA256SUMS.txt
+          fi
+          # and a release that stays put for each major version (jarvis-v4, …)
+          MTAG="jarvis-v${JARVIS_VERSION%%.*}"
+          git tag -f "$MTAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$MTAG"
+          if gh release view "$MTAG" >/dev/null 2>&1; then
+            gh release edit "$MTAG" --title "JARVIS $JARVIS_VERSION" --notes "$NOTES"
+            gh release upload "$MTAG" dist/JARVIS-macOS-AppleSilicon.zip dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$MTAG" --title "JARVIS $JARVIS_VERSION" --notes "$NOTES" --latest=false \
               dist/JARVIS-macOS-AppleSilicon.zip dist/SHA256SUMS.txt
           fi
 

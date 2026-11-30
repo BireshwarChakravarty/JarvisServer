@@ -357,7 +357,7 @@ struct HistoryView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack {
                                         Text(Clock.time(e.time)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                        Text(e.via == "voice" ? "Gemini" : (e.via == "typed" ? "typed" : "on-device")).font(.caption).foregroundStyle(.tertiary)
+                                        Text(e.via == "voice" ? "Gemini" : (e.via == "typed" ? "typed" : (e.via == "phone" ? "iPhone" : "on-device"))).font(.caption).foregroundStyle(.tertiary)
                                     }
                                     if !e.you.isEmpty { Text(e.you).fontWeight(.medium).textSelection(.enabled) }
                                     if !e.jarvis.isEmpty { Text(e.jarvis).foregroundStyle(.secondary).textSelection(.enabled) }

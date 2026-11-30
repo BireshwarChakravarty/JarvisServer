@@ -32,7 +32,7 @@ enum SelfTest {
         Task {
             let checks: [(String, () async -> Void)] = [
                 ("bundle", bundle), ("tools", tools), ("weather", weather), ("news", news), ("bridge", bridge),
-                ("brain", brain), ("brain-real", realBrain), ("audio", audio), ("voice", voice), ("ears", ears), ("hud", hud), ("messaging", messaging), ("voiceid", voiceID), ("briefing", briefing), ("hands", hands), ("camera", camera), ("home", home), ("gemini", gemini), ("mic-loop", micLoop),
+                ("brain", brain), ("brain-real", realBrain), ("audio", audio), ("voice", voice), ("ears", ears), ("hud", hud), ("messaging", messaging), ("voiceid", voiceID), ("briefing", briefing), ("hands", hands), ("camera", camera), ("home", home), ("companion", companion), ("gemini", gemini), ("mic-loop", micLoop),
             ]
             for (name, check) in checks where only == nil || only!.contains(name) {
                 print("… \(name)"); fflush(stdout)
