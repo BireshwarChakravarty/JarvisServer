@@ -1,4 +1,4 @@
-# J.A.R.V.I.S. 3
+# J.A.R.V.I.S. 4
 
 A voice assistant for your Mac, built from scratch as a native Swift app (about 3 MB).
 
@@ -10,6 +10,13 @@ Say **"Jarvis"** and talk to him.
 | **Voice** | The natural voice is Google's **Gemini Live**: speech to speech, with your choice of voice and accent. It needs a free Gemini key. Without one, he uses Apple's best installed voice on-device. |
 | **Brain** | **Claude Code** on your Mac, with your own Claude sign-in, for anything that needs thought, research, files or the web. |
 | **Tools** | Calendar, reminders, Messages, Music and Spotify, volume, apps, web, timers and alarms, weather, news, memory, Shortcuts, screenshots, battery and system status. |
+| **HUD** | A reactive core with live captions and readouts, in two themes (Dot Matrix, Stark); a mini panel, pop-up, talk shortcut and a History window. |
+| **Messages** | WhatsApp, iMessage and email (Gmail or Mailspring): read what's unread, and send or reply after you say yes. |
+| **Personal** | A morning briefing, and Voice ID so only your voice wakes him. |
+| **Hands** | Reads your screen and does things in apps for you through Accessibility (clicks, typing, menus); risky buttons are asked first. |
+| **Camera** | Off unless switched on: notices you at the Mac, recognises your face, and understands open palm, thumbs up and thumbs down. |
+| **Home** | Runs your Home shortcuts by name ("turn off the bedroom lights"). |
+| **iPhone** | A paired web app on your phone (QR code in Settings): type or dictate, and the answer appears there. Works anywhere with Tailscale. |
 | **Safety** | Sending a message, quitting an app, and any command the brain wants to run are all asked out loud first: you answer yes or no. |
 
 ## Install

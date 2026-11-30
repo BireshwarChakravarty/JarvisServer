@@ -7,6 +7,29 @@ Release numbers are MAJOR.MINOR from the `VERSION` file plus the number of commi
 (`scripts/version.sh`); the running version is at the top of the menu-bar menu. The 30 builds published
 between 14 and 23 November 2026 count as 1.0 to 1.30; everything below "2.0" is from that series.
 
+## 4.0: the finished JARVIS, built from scratch
+
+Everything planned for the rebuild is in. 4.0 adds:
+
+- 3.4 Hands-on:
+    - "Read my screen": captures the front window and reads it with Apple's on-device text recognition.
+    - "Do it for me": the brain looks at an app's controls through Accessibility, then clicks, types (inserted straight into the focused field, keystrokes only as a fallback), presses keys and chooses menu items.
+    - Anything that sounds risky (delete, send, pay, buy, quit…) is asked out loud first. Password fields are never typed into.
+- 3.5 Camera, off unless switched on, and nothing leaves the Mac:
+    - Presence: notices when you sit down; the first time each morning, that's when he gives the briefing.
+    - Recognise me: learns your face from a dozen looks; optionally answers only when you're at the Mac.
+    - Hand gestures: open palm stops him talking, thumbs up is yes, thumbs down is no.
+- 3.6 Smart home: runs the shortcuts in your Shortcuts "Home" folder by name, matching "turn off the living room lights" to "Living Room Lights Off".
+- 3.7 iPhone companion:
+    - JARVIS serves a small web app to your phone. Scan the QR code in Settings › iPhone, then Add to Home Screen.
+    - Type, or dictate with the keyboard's microphone; answers appear on the phone and can be read aloud there. Your recent conversation is shown too.
+    - Only a phone holding the private pairing code can ask; a new code unpairs the rest. Works on your Wi-Fi, or anywhere with Tailscale.
+- Each version now also has a release that stays put (jarvis-v4), alongside jarvis-latest.
+- Verified on GitHub's Mac:
+    - Typing, replacing and using a menu in TextEdit, read back through Accessibility.
+    - Gesture and home-shortcut matching.
+    - The companion's page, pairing, answers and history; and, in the running app, a request from a "phone" answered by the brain while an unpaired one is refused.
+
 ## 3.3: morning briefing and Voice ID, built from scratch
 
 - Morning briefing:
