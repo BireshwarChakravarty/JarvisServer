@@ -145,6 +145,31 @@ final class ToolKit {
             }
         case "briefing":
             return await briefing()
+        case "read_screen":
+            let r = try await ScreenReader.read(wholeScreen: a["whole_screen"]?.bool ?? false)
+            let text = r.lines.joined(separator: "\n")
+            return "\(r.app)\(r.title.isEmpty ? "" : " — \(r.title)"):\n\(text.prefix(5000))\n\n(Screenshot saved at \(r.imagePath); the brain can Read it to see the layout.)"
+        case "ui_look":
+            return try await MainActor.run { try UIControl.shared.look(app: a["app"]?.string) }
+        case "ui_click":
+            let e = try await MainActor.run { try UIControl.shared.find(a["target"]?.string ?? "") }
+            if UIControl.isRisky(e.label) || UIControl.isRisky(e.value) {
+                guard await confirm("Shall I press \(e.label.isEmpty ? e.value : e.label)?") else { return "The user said no, so I didn't press it." }
+            }
+            return await MainActor.run { UIControl.shared.click(e) }
+        case "ui_type":
+            return try await MainActor.run { try UIControl.shared.type(a["text"]?.string ?? "", into: a["target"]?.string) }
+        case "ui_key":
+            return try await MainActor.run { try UIControl.shared.key(a["keys"]?.string ?? "") }
+        case "ui_menu":
+            let path = a["path"]?.string ?? ""
+            let last = path.split(separator: ">").last.map(String.init) ?? path
+            var allow = false
+            if UIControl.isRisky(last) {
+                guard await confirm("Shall I choose \(last.trimmingCharacters(in: .whitespaces))?") else { return "The user said no." }
+                allow = true
+            }
+            return try await MainActor.run { try UIControl.shared.menu(path, app: a["app"]?.string, allowRisky: allow) }
         case "music":
             return try music(a["action"]?.string ?? "", query: a["query"]?.string)
         case "volume":

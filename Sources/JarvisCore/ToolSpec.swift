@@ -163,6 +163,20 @@ public enum Tools {
 
         ToolSpec("briefing", "The morning briefing: weather, today's calendar and reminders, what's unread, and the headlines."),
 
+        // the screen and other apps ("read my screen", "do it for me")
+        ToolSpec("read_screen", "Read what's on the screen: the front window's text (or the whole screen). For the brain, a screenshot file is saved too.",
+                 params: ["whole_screen": bool("The whole screen rather than the front window")]),
+        ToolSpec("ui_look", "List the controls in an app's front window (buttons, fields, menus' targets), numbered #1, #2… Always look before acting.",
+                 params: ["app": str("App name; omit for the frontmost app")], audience: .brainOnly),
+        ToolSpec("ui_click", "Press a control by its number from ui_look (\"#12\") or its label. Buttons like Delete, Send or Buy are confirmed with the user first.",
+                 params: ["target": str("\"#12\" or the control's label")], required: ["target"], audience: .brainOnly),
+        ToolSpec("ui_type", "Type text, into a control if given (by number or label), else where the cursor is. Never into password fields.",
+                 params: ["text": str("What to type"), "target": str("Optional control: \"#5\" or its label")], required: ["text"], audience: .brainOnly),
+        ToolSpec("ui_key", "Press a key or shortcut, e.g. \"return\", \"cmd+s\", \"cmd+shift+t\", \"escape\".",
+                 params: ["keys": str("The key combination")], required: ["keys"], audience: .brainOnly),
+        ToolSpec("ui_menu", "Choose a menu item in an app's menu bar, e.g. \"File > Export…\".",
+                 params: ["path": str("Menu path separated by >"), "app": str("Optional app name")], required: ["path"], audience: .brainOnly),
+
         // memory
         ToolSpec("remember", "Remember a fact about the user for the future (preferences, people, routines).",
                  params: ["fact": str("The fact, in a short sentence")], required: ["fact"]),

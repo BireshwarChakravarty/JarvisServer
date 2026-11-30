@@ -79,6 +79,7 @@ final class SettingsModel: ObservableObject {
             "Contacts": CNContactStore.authorizationStatus(for: .contacts) == .authorized,
             "Full Disk Access": ReadOnlyDB(path: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages/chat.db").path) != nil,
             "Accessibility": Accessibility.trusted,
+            "Screen Recording": ScreenReader.allowed,
             "WhatsApp data": ReadOnlyDB(path: WhatsApp.databasePath) != nil,
             "Mailspring data": ReadOnlyDB(path: Mailspring.databasePath) != nil,
         ]
@@ -241,7 +242,10 @@ struct SettingsView: View {
                     Task { _ = await conductor.tools.contactsAccess(); await MainActor.run { m.refreshPermissions() } }
                 }
                 permissionRow("Full Disk Access", "Only to read your messages, WhatsApp and Mailspring mail.", "Privacy_AllFiles", request: nil)
-                permissionRow("Accessibility", "Only to press Send in WhatsApp and Mailspring.", "Privacy_Accessibility") {
+                permissionRow("Screen Recording", "To read your screen when you ask.", "Privacy_ScreenCapture") {
+                    ScreenReader.ask(); m.refreshPermissions()
+                }
+                permissionRow("Accessibility", "To use apps for you (do it for me) and press Send.", "Privacy_Accessibility") {
                     Accessibility.ask(); m.refreshPermissions()
                 }
                 VStack(alignment: .leading, spacing: 4) {

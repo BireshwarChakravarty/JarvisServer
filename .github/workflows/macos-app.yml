@@ -67,7 +67,7 @@ jobs:
           APPBIN="$PWD/dist/JARVIS.app/Contents/MacOS/JARVIS"
           NOW=$(date +%s)
           for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
-            for svc in kTCCServiceMicrophone kTCCServiceSpeechRecognition; do
+            for svc in kTCCServiceMicrophone kTCCServiceSpeechRecognition kTCCServiceAccessibility kTCCServiceScreenCapture kTCCServiceCamera; do
               for c in "com.jarvisassistant.jarvis|0" "$APPBIN|1" "/bin/bash|1" "/usr/local/opt/runner/provisioner/provisioner|1"; do
                 client="${c%|*}"; type="${c##*|}"
                 sudo sqlite3 "$db" "INSERT OR REPLACE INTO access VALUES('$svc','$client',$type,2,4,1,NULL,NULL,0,'UNUSED',NULL,0,$NOW,NULL,NULL,'UNUSED',$NOW);" \

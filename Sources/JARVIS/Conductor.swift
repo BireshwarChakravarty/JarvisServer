@@ -692,6 +692,9 @@ final class Conductor {
         Use the mcp__jarvis__ tools for the user's calendar, reminders, messages, music, volume, apps, timers, weather, news, memory and Mac controls, \
         in preference to shell commands. When you learn a lasting fact about the user, call mcp__jarvis__remember. \
         Risky actions are confirmed with the user by the tools themselves; don't ask twice.
+        To do something in an app for the user ("do it for me"): ui_look at the app first, act one step at a time with ui_click, ui_type, \
+        ui_key and ui_menu, and ui_look again after each step to check it worked. Prefer menus and keyboard shortcuts to hunting for buttons. \
+        Never type passwords. For "what's on my screen" or an error the user sees, use read_screen (and Read the screenshot file it gives you).
         Your working folder is for scratch files only.
         What you know about the user:\(memoryNote)
         """
