@@ -7,6 +7,32 @@ Release numbers are MAJOR.MINOR from the `VERSION` file plus the number of commi
 (`scripts/version.sh`); the running version is at the top of the menu-bar menu. The 30 builds published
 between 14 and 23 November 2026 count as 1.0 to 1.30; everything below "2.0" is from that series.
 
+## 4.1: a new look, five themes
+
+The HUD is redesigned from scratch, after research into today's best interfaces:
+- Nothing OS 5 uses dot-matrix type only as an accent.
+- Apple's Liquid Glass.
+- 2026 bento dashboards on rich deep tones.
+- Film interface craft.
+- Fine watchmaking.
+
+Changes:
+- A bento layout:
+    - Row one: a large clock, the core and the weather.
+    - Row two: the conversation and your next event.
+    - Row three: processor, memory, network, power and timers.
+- Dot Matrix, rebuilt:
+    - LED clock and figures, charcoal and paper-white tiles, and a single red signal.
+    - The core is an LED disc that ripples, fills with your voice, spins a comet while thinking and becomes an equaliser when he speaks.
+- Stark, refined: a ten-coil arc reactor with a white-hot heart, hairline gold, and thin figures with a gold gradient.
+- New: Glass. Frosted panes over an aurora, using Apple's real Liquid Glass on macOS 26 and later; the core is an aurora in a glass sphere.
+- New: Hologram. A cyan wireframe globe, a scope sweep, a voice waveform ring and telemetry, on a scan-lined grid.
+- New: Chronograph. Champagne gold on black lacquer:
+    - A dial that tells the real time, with a guilloché centre and applied indices.
+    - The red chronograph hand races while he thinks, and a sub-dial reads your voice.
+- The mini panel, banners and boot sequence follow the theme.
+- The fresh install now also removes the Gmail sign-in. GitHub's Mac checks that memory, your face, the iPhone pairing and Gmail are all gone.
+
 ## 4.0: the finished JARVIS, built from scratch
 
 Everything planned for the rebuild is in. 4.0 adds:

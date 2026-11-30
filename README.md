@@ -10,7 +10,7 @@ Say **"Jarvis"** and talk to him.
 | **Voice** | The natural voice is Google's **Gemini Live**: speech to speech, with your choice of voice and accent. It needs a free Gemini key. Without one, he uses Apple's best installed voice on-device. |
 | **Brain** | **Claude Code** on your Mac, with your own Claude sign-in, for anything that needs thought, research, files or the web. |
 | **Tools** | Calendar, reminders, Messages, Music and Spotify, volume, apps, web, timers and alarms, weather, news, memory, Shortcuts, screenshots, battery and system status. |
-| **HUD** | A reactive core with live captions and readouts, in two themes (Dot Matrix, Stark); a mini panel, pop-up, talk shortcut and a History window. |
+| **HUD** | A reactive core with live captions and readouts, in five themes (Dot Matrix, Stark, Glass, Hologram, Chronograph); a mini panel, pop-up, talk shortcut and a History window. |
 | **Messages** | WhatsApp, iMessage and email (Gmail or Mailspring): read what's unread, and send or reply after you say yes. |
 | **Personal** | A morning briefing, and Voice ID so only your voice wakes him. |
 | **Hands** | Reads your screen and does things in apps for you through Accessibility (clicks, typing, menus); risky buttons are asked first. |
