@@ -86,7 +86,7 @@ private struct CoreKit {
                 switch phase {
                 case .idle:
                     let w = 0.5 + 0.5 * sin(t * 1.1 - d * 8)
-                    b = pow(w, 8) * 0.5 * (1 - d * 0.45)
+                    b = pow(w, 6) * 0.8 * (1 - d * 0.4)
                     if i == 0 && j == 0 { b = 0.9 }
                 case .listening:
                     let reach = 0.22 + level * 0.8
@@ -229,7 +229,7 @@ private struct CoreKit {
                                                 startPoint: CGPoint(x: c.x - r, y: c.y - r), endPoint: CGPoint(x: c.x + r, y: c.y + r)),
                   lineWidth: 1.2 + level * 1.5)
         let hi = CGRect(x: c.x - r * 0.62, y: c.y - r * 0.86, width: r * 1.0, height: r * 0.62)
-        gc.fill(Path(ellipseIn: hi), with: .linearGradient(Gradient(colors: [Color.white.opacity(0.30), Color.white.opacity(0)]),
+        gc.fill(Path(ellipseIn: hi), with: .linearGradient(Gradient(colors: [Color.white.opacity(0.17), Color.white.opacity(0)]),
                                                            startPoint: CGPoint(x: hi.midX, y: hi.minY), endPoint: CGPoint(x: hi.midX, y: hi.maxY)))
         // thinking: light running round the rim; speaking: rings breathing out
         if phase == .thinking {

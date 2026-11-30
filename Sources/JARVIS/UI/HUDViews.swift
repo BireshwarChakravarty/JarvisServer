@@ -21,7 +21,7 @@ enum LED {
         ":": [".", ".", "#", ".", "#", ".", "."],
         ".": [".", ".", ".", ".", ".", ".", "#"],
         "°": [".#.", "#.#", ".#.", "...", "...", "...", "..."],
-        "%": ["##..#", "##.#.", "...#.", "..#..", ".#...", ".#.##", "#..##"],
+        "%": ["##...", "##..#", "...#.", "..#..", ".#...", "#..##", "...##"],
         "-": ["...", "...", "...", "###", "...", "...", "..."],
         " ": ["..", "..", "..", "..", "..", "..", ".."],
     ]
@@ -66,7 +66,10 @@ struct Figure: View {
     var body: some View {
         let colour = ink ?? theme.primary
         if theme.style == .dotMatrix {
-            LEDText(text: text, pitch: size / 7, on: colour, off: onLight ? Color(white: 0, opacity: 0.08) : Color(white: 1, opacity: 0.085))
+            let pitch = size / 7
+            let faint = pitch < 7
+            LEDText(text: text, pitch: pitch, on: colour,
+                    off: onLight ? Color(white: 0, opacity: faint ? 0.045 : 0.07) : Color(white: 1, opacity: faint ? 0.05 : 0.085))
         } else {
             Text(text)
                 .font(theme.numeral(size * 1.38))
@@ -234,6 +237,7 @@ struct TileLabel: View {
                 .tracking(theme.tracking)
                 .foregroundStyle(live && theme.style == .hologram ? theme.primary : ink)
                 .lineLimit(1)
+                .fixedSize()
             if theme.style == .chronograph {
                 Rectangle().fill(theme.line).frame(height: 0.5)
             }
@@ -454,7 +458,7 @@ struct HUDView: View {
                         .font(.system(size: 40, weight: .ultraLight))
                         .foregroundStyle(ink)
                         .frame(width: 50)
-                    Figure(theme: t, text: "\(w.temperature)°", size: 44, ink: ink, onLight: light)
+                    Figure(theme: t, text: "\(w.temperature)°", size: t.style == .dotMatrix ? 52 : 44, ink: ink, onLight: light)
                     VStack(alignment: .leading, spacing: 5) {
                         Text(w.summary.uppercased()).font(t.font(11.5, .medium)).tracking(1.6).foregroundStyle(ink).lineLimit(2)
                         Text("↓ \(w.low)°   ↑ \(w.high)°").font(t.font(11)).foregroundStyle(ink.opacity(0.6)).monospacedDigit()
@@ -506,7 +510,8 @@ struct HUDView: View {
                     Text("JARVIS").font(t.font(9.5, .semibold)).tracking(t.tracking)
                         .foregroundStyle(t.style == .dotMatrix ? t.accent : (t.style == .glass ? t.text : t.primary)).frame(width: 58, alignment: .leading)
                     Text(model.said.isEmpty ? "…" : model.said)
-                        .font(t.font(16.5, .regular)).foregroundStyle(t.text).lineSpacing(3).lineLimit(3)
+                        .font(t.font(t.design == .monospaced ? 14.5 : 16.5, .regular)).foregroundStyle(t.text).lineSpacing(3).lineLimit(3)
+                        .minimumScaleFactor(0.85)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Spacer(minLength: 0)
@@ -561,7 +566,7 @@ struct HUDView: View {
     private func cpu(_ t: Theme) -> some View {
         let s = model.stats
         return stat(t, "Processor") {
-            Figure(theme: t, text: "\(Int((s.cpu * 100).rounded()))%", size: 26)
+            Figure(theme: t, text: "\(Int((s.cpu * 100).rounded()))%", size: t.style == .dotMatrix ? 33 : 26)
             Spacer(minLength: 8)
             Scale(theme: t, value: s.cpu)
         }
@@ -571,7 +576,7 @@ struct HUDView: View {
         let s = model.stats
         return stat(t, "Memory") {
             HStack(alignment: .lastTextBaseline, spacing: 6) {
-                Figure(theme: t, text: HUDText.gigabytes(s.memoryUsed), size: 26)
+                Figure(theme: t, text: HUDText.gigabytes(s.memoryUsed), size: t.style == .dotMatrix ? 33 : 26)
                 Text("/ \(Int((s.memoryTotal / 1_073_741_824).rounded())) GB").font(t.font(10.5)).foregroundStyle(t.dim)
             }
             Spacer(minLength: 8)
@@ -599,7 +604,7 @@ struct HUDView: View {
         let s = model.stats
         return stat(t, "Power") {
             if let b = s.battery {
-                Figure(theme: t, text: "\(b)%", size: 26)
+                Figure(theme: t, text: "\(b)%", size: t.style == .dotMatrix ? 33 : 26)
                 Spacer(minLength: 8)
                 Scale(theme: t, value: Double(b) / 100)
             } else {
