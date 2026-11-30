@@ -177,6 +177,10 @@ public enum Tools {
         ToolSpec("ui_menu", "Choose a menu item in an app's menu bar, e.g. \"File > Export…\".",
                  params: ["path": str("Menu path separated by >"), "app": str("Optional app name")], required: ["path"], audience: .brainOnly),
 
+        // the home, through the user's Shortcuts (Home scenes and accessories)
+        ToolSpec("home", "Control the home: lights, scenes, locks, AC, blinds. Runs the user's matching home shortcut (e.g. \"Living Room Lights Off\", \"Good Night\"). Use list=true to see what's available.",
+                 params: ["request": str("What to do, in the user's words"), "list": bool("List the home shortcuts instead")]),
+
         // memory
         ToolSpec("remember", "Remember a fact about the user for the future (preferences, people, routines).",
                  params: ["fact": str("The fact, in a short sentence")], required: ["fact"]),

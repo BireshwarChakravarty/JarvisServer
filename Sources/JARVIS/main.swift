@@ -43,6 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkey.handler = { [weak self] in self?.conductor.hotkey() }
         applyLook()
         conductor.start()
+        Camera.shared.onPresence = { [weak self] e in self?.conductor.presence(e) }
+        Camera.shared.onGesture = { [weak self] g in self?.conductor.gesture(g) }
+        if Settings.shared.camera { Camera.shared.start() }
         sync()
 
         if CommandLine.arguments.contains("--show-hud") { windows.showHUD() }

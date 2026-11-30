@@ -485,3 +485,17 @@ final class CameraLogicTests: XCTestCase {
         XCTAssertFalse(FaceMatch.isOwner(distances: [0.9, 0.8], threshold: thr))
     }
 }
+
+final class ShortcutMatchTests: XCTestCase {
+    let names = ["Living Room Lights Off", "Living Room Lights On", "Good Night", "Bedroom AC On", "Open the Blinds", "Movie Time"]
+
+    func testFindsTheRightShortcut() {
+        XCTAssertEqual(ShortcutMatch.best("turn off the living room lights", among: names), "Living Room Lights Off")
+        XCTAssertEqual(ShortcutMatch.best("switch the living room lamps on", among: names), "Living Room Lights On")
+        XCTAssertEqual(ShortcutMatch.best("goodnight", among: names), "Good Night")
+        XCTAssertEqual(ShortcutMatch.best("turn on the bedroom air conditioner", among: ["Bedroom AC On", "Bedroom AC Off"]), "Bedroom AC On")
+        XCTAssertEqual(ShortcutMatch.best("open the curtains", among: names), "Open the Blinds")
+        XCTAssertEqual(ShortcutMatch.best("movie time", among: names), "Movie Time")
+        XCTAssertNil(ShortcutMatch.best("order a pizza", among: names))
+    }
+}

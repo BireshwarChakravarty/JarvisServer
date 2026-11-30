@@ -32,13 +32,16 @@ extension SelfTest {
         notes.append("posting keys \(CGPreflightPostEventAccess() ? "allowed" : "not allowed")")
         _ = await run("ui_type", ["text": "Hello from JARVIS"])
         await sleep(0.6)
-        let first = appleScript("tell application \"TextEdit\" to get text of document 1").out
-        if !first.contains("Hello from JARVIS") { problems.append("typing: TextEdit has \"\(first)\"") }
+        // read it back the way JARVIS sees it: the text area's value through Accessibility
+        let first = await run("ui_look", ["app": "TextEdit"])
+        if !first.contains("Hello from JARVIS") { problems.append("typing: TextEdit shows \(first.prefix(300))") }
         _ = await run("ui_key", ["keys": "cmd+a"])
         _ = await run("ui_type", ["text": "JARVIS replaced this line"])
         await sleep(0.6)
-        let second = appleScript("tell application \"TextEdit\" to get text of document 1").out
-        if second.trimmingCharacters(in: .whitespacesAndNewlines) != "JARVIS replaced this line" { problems.append("select all and replace: \"\(second)\"") }
+        let second = await run("ui_look", ["app": "TextEdit"])
+        if !second.contains("= \"JARVIS replaced this line\"") || second.contains("Hello from JARVIS") {
+            problems.append("select all and replace: \(second.prefix(300))")
+        }
         _ = await run("ui_menu", ["path": "Edit > Select All", "app": "TextEdit"])
         notes.append("typed, replaced and used a menu")
         if ScreenReader.allowed {

@@ -279,6 +279,13 @@ final class Conductor {
             resetHearing()
             return
         }
+        // the camera: only when the owner is at the Mac (if that's switched on)
+        if Settings.shared.camera && Settings.shared.cameraOnlyOwner && Camera.shared.running && Camera.shared.knowsOwner
+            && !Camera.shared.ownerPresent(within: 60) {
+            Log.info("camera", "wake word ignored: the owner isn't at the Mac")
+            resetHearing()
+            return
+        }
         if wantsLive {
             startLive()
         } else {
@@ -597,6 +604,30 @@ final class Conductor {
     var isActive: Bool { [.listening, .thinking, .speaking, .live, .confirming].contains(phase) }
     var hearingReady: Bool { ears != nil }
     var voiceName: String { wantsLive ? "Gemini Live (\(Settings.shared.voice))" : "on-device" }
+
+    // MARK: the camera
+
+    /// Someone sat down at the Mac, or left.
+    func presence(_ event: PresenceTracker.Event) {
+        Log.info("camera", event == .arrived ? "someone sat down" : "nobody at the Mac")
+        if event == .arrived { checkBriefing() }
+    }
+
+    /// An open palm stops him; a thumb up or down answers a yes/no question.
+    func gesture(_ g: Gesture) {
+        switch g {
+        case .openPalm:
+            if phase == .speaking { voice.stop(); requestID += 1; beginListening(followUp: true) }
+            else if phase == .live { live?.finish(.finished) }
+        case .thumbsUp, .thumbsDown:
+            if phase == .confirming, let w = confirmWaiter {
+                confirmWaiter = nil
+                resetHearing()
+                phase = resumeAfterConfirm
+                w.resume(returning: g == .thumbsUp)
+            }
+        }
+    }
 
     // MARK: the morning briefing
 

@@ -65,6 +65,10 @@ final class SettingsModel: ObservableObject {
     @Published var recordingNow = false
     @Published var voiceIDStatus = VoiceID.shared.enrolled ? "JARVIS knows your voice." : "Not set up."
     @Published var briefing = Settings.shared.briefing
+    @Published var camera = Settings.shared.camera
+    @Published var cameraGestures = Settings.shared.cameraGestures
+    @Published var cameraOnlyOwner = Settings.shared.cameraOnlyOwner
+    @Published var faceStatus = Camera.shared.knowsOwner ? "JARVIS knows your face." : "Not learnt yet."
     @Published var theme = Settings.shared.theme
     @Published var popUp = Settings.shared.popUp
     @Published var hotkey = Settings.shared.hotkey
@@ -80,6 +84,7 @@ final class SettingsModel: ObservableObject {
             "Full Disk Access": ReadOnlyDB(path: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages/chat.db").path) != nil,
             "Accessibility": Accessibility.trusted,
             "Screen Recording": ScreenReader.allowed,
+            "Camera": Camera.permission == .authorized,
             "WhatsApp data": ReadOnlyDB(path: WhatsApp.databasePath) != nil,
             "Mailspring data": ReadOnlyDB(path: Mailspring.databasePath) != nil,
         ]
@@ -97,6 +102,7 @@ struct SettingsView: View {
             voiceTab.tabItem { Label("Voice", systemImage: "waveform") }
             brainTab.tabItem { Label("Brain", systemImage: "brain") }
             voiceIDTab.tabItem { Label("Voice ID", systemImage: "person.wave.2") }
+            cameraTab.tabItem { Label("Camera", systemImage: "camera") }
             permissionsTab.tabItem { Label("Permissions", systemImage: "lock.shield") }
             messagesTab.tabItem { Label("Messages", systemImage: "envelope") }
             lookTab.tabItem { Label("Look", systemImage: "circle.hexagongrid") }
@@ -364,6 +370,48 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: camera
+
+    private var cameraTab: some View {
+        Form {
+            Section("Camera") {
+                Toggle("Use the camera", isOn: Binding(get: { m.camera }, set: { on in
+                    m.camera = on; Settings.shared.camera = on
+                    if on { Camera.shared.start() } else { Camera.shared.stop() }
+                }))
+                Text("Off unless you switch it on. Frames are looked at on this Mac a few times a second and never kept or sent anywhere. The camera light stays on while it's in use.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let p = Camera.shared.problem { Label(p, systemImage: "exclamationmark.circle").foregroundStyle(.orange) }
+            }
+            if m.camera {
+                Section("Presence") {
+                    Text("JARVIS notices when you sit down: the first time each morning, that's when he gives the briefing.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Section("Recognise me") {
+                    HStack {
+                        Button(Camera.shared.knowsOwner ? "Learn my face again" : "Learn my face") {
+                            m.faceStatus = "Look at the camera for a few seconds…"
+                            Camera.shared.learnOwner { ok in
+                                m.faceStatus = ok ? "Learnt. JARVIS knows your face." : "I couldn't see your face clearly; try again facing the camera in good light."
+                            }
+                        }
+                        if Camera.shared.knowsOwner { Button("Forget my face") { Camera.shared.forgetOwner(); m.faceStatus = "Forgotten." } }
+                    }
+                    Text(m.faceStatus).font(.callout).foregroundStyle(.secondary)
+                    Toggle("Answer only when I'm at the Mac", isOn: Binding(get: { m.cameraOnlyOwner }, set: { m.cameraOnlyOwner = $0; Settings.shared.cameraOnlyOwner = $0 }))
+                        .disabled(!Camera.shared.knowsOwner)
+                }
+                Section("Hand gestures") {
+                    Toggle("Hand gestures", isOn: Binding(get: { m.cameraGestures }, set: { m.cameraGestures = $0; Settings.shared.cameraGestures = $0 }))
+                    Text("✋ Open palm: stop talking. 👍 Thumb up: yes. 👎 Thumb down: no. Hold the gesture for half a second.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
     // MARK: messages
 
     private var messagesTab: some View {
@@ -469,6 +517,11 @@ struct SettingsView: View {
                 TextField("Your name (optional)", text: $m.name)
                 TextField("How JARVIS addresses you", text: $m.address)
                 TextField("Home city (for the weather)", text: $m.city)
+            }
+            Section("Smart home") {
+                TextField("Shortcuts folder for the home", text: Binding(get: { Settings.shared.homeFolder }, set: { Settings.shared.homeFolder = $0 }))
+                Text("JARVIS controls your home through Shortcuts: make shortcuts with Home actions (\u{201C}Lights Off\u{201D}, \u{201C}Good Night\u{201D}, \u{201C}Bedroom AC On\u{201D}) in this folder, then just ask. Apple doesn't let other apps control HomeKit directly.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("Morning briefing") {
                 Toggle("Brief me the first time I'm at the Mac each morning", isOn: Binding(get: { m.briefing }, set: { m.briefing = $0; Settings.shared.briefing = $0 }))

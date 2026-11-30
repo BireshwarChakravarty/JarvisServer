@@ -145,6 +145,17 @@ final class ToolKit {
             }
         case "briefing":
             return await briefing()
+        case "home":
+            let names = homeShortcuts()
+            if names.isEmpty {
+                return "There are no home shortcuts yet. In the Shortcuts app, make shortcuts with Home actions (like \"Lights Off\" or \"Good Night\") in a folder called \(Settings.shared.homeFolder)."
+            }
+            let request = a["request"]?.string ?? ""
+            if a["list"]?.bool == true || request.isEmpty { return "Home shortcuts: " + names.joined(separator: ", ") + "." }
+            guard let match = ShortcutMatch.best(request, among: names) else {
+                return "None of your home shortcuts matches that. You have: " + names.joined(separator: ", ") + "."
+            }
+            return try shortcut(match, input: nil)
         case "read_screen":
             let r = try await ScreenReader.read(wholeScreen: a["whole_screen"]?.bool ?? false)
             let text = r.lines.joined(separator: "\n")
@@ -743,6 +754,19 @@ final class ToolKit {
         let pct = bits.first ?? ""
         let state = bits.count > 1 ? bits[1] : ""
         return "Battery \(pct), \(state)."
+    }
+
+    private var homeCache: (names: [String], at: Date) = ([], .distantPast)
+
+    /// The shortcuts in the Home folder (or all of them if that folder doesn't exist).
+    func homeShortcuts() -> [String] {
+        if Date().timeIntervalSince(homeCache.at) < 60 { return homeCache.names }
+        let folder = shell("/usr/bin/shortcuts", ["list", "--folder-name", Settings.shared.homeFolder], timeout: 15)
+        var names = folder.status == 0 ? folder.out.split(separator: "\n").map(String.init) : []
+        if names.isEmpty { names = shell("/usr/bin/shortcuts", ["list"], timeout: 15).out.split(separator: "\n").map(String.init) }
+        names = names.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        homeCache = (names, Date())
+        return names
     }
 
     func shortcut(_ name: String, input: String?) throws -> String {

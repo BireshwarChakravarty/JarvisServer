@@ -120,6 +120,14 @@ final class Settings {
     var briefing: Bool { get { d.object(forKey: "briefing") as? Bool ?? true } set { d.set(newValue, forKey: "briefing") } }
     var lastBriefing: Date? { get { d.object(forKey: "lastBriefing") as? Date } set { d.set(newValue, forKey: "lastBriefing") } }
 
+    // 3.5 camera (all off until switched on)
+    var camera: Bool { get { d.bool(forKey: "camera") } set { d.set(newValue, forKey: "camera") } }
+    var cameraGestures: Bool { get { d.object(forKey: "cameraGestures") as? Bool ?? true } set { d.set(newValue, forKey: "cameraGestures") } }
+    var cameraOnlyOwner: Bool { get { d.bool(forKey: "cameraOnlyOwner") } set { d.set(newValue, forKey: "cameraOnlyOwner") } }
+
+    // 3.6 home
+    var homeFolder: String { get { d.string(forKey: "homeFolder") ?? "Home" } set { d.set(newValue, forKey: "homeFolder") } }
+
     // the look (3.1)
     var theme: String { get { d.string(forKey: "theme") ?? "dotmatrix" } set { d.set(newValue, forKey: "theme") } }
     var popUp: Bool { get { d.object(forKey: "popUp") as? Bool ?? true } set { d.set(newValue, forKey: "popUp") } }
