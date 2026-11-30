@@ -157,14 +157,12 @@ struct TileSurface: ViewModifier {
                         .frame(width: 44, height: 1.2).padding(.leading, theme.radius)
                 }
         case .glass:
-            if #available(macOS 26.0, *), !HUDRender.snapshot {
+            if HUDRender.snapshot {
+                frosted(content, shape, fill)
+            } else if #available(macOS 26.0, *) {
                 content.glassEffect(.regular.tint(alt ? theme.accent.opacity(0.10) : nil), in: shape)
             } else {
-                content
-                    .background(shape.fill(fill))
-                    .background(shape.fill(LinearGradient(colors: [Color.white.opacity(0.08), .clear], startPoint: .top, endPoint: .center)))
-                    .overlay(shape.stroke(LinearGradient(colors: [Color.white.opacity(0.32), Color.white.opacity(0.05), Color.white.opacity(0.14)],
-                                                         startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+                frosted(content, shape, fill)
             }
         case .hologram:
             content
@@ -177,6 +175,17 @@ struct TileSurface: ViewModifier {
                 .overlay(shape.stroke(theme.line, lineWidth: 0.8))
                 .overlay(RoundedRectangle(cornerRadius: max(0, theme.radius - 4), style: .continuous).inset(by: 4).stroke(theme.line.opacity(0.55), lineWidth: 0.5))
         }
+    }
+}
+
+extension TileSurface {
+    /// Glass drawn by hand: before macOS 26, and in snapshots.
+    func frosted(_ content: Content, _ shape: RoundedRectangle, _ fill: Color) -> some View {
+        content
+            .background(shape.fill(fill))
+            .background(shape.fill(LinearGradient(colors: [Color.white.opacity(0.08), .clear], startPoint: .top, endPoint: .center)))
+            .overlay(shape.stroke(LinearGradient(colors: [Color.white.opacity(0.32), Color.white.opacity(0.05), Color.white.opacity(0.14)],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
     }
 }
 
@@ -635,14 +644,19 @@ struct FloatingSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: min(radius, max(6, theme.radius)), style: .continuous)
-        if theme.style == .glass, #available(macOS 26.0, *), !HUDRender.snapshot {
+        if theme.style != .glass || HUDRender.snapshot {
+            solid(content, shape)
+        } else if #available(macOS 26.0, *) {
             content.glassEffect(.regular, in: shape)
         } else {
-            content
-                .background(shape.fill(theme.background.opacity(0.97)))
-                .background(Backdrop(theme: theme).clipShape(shape))
-                .overlay(shape.stroke(theme.style == .dotMatrix ? Color(white: 1, opacity: 0.12) : theme.line, lineWidth: 1))
+            solid(content, shape)
         }
+    }
+
+    private func solid(_ content: Content, _ shape: RoundedRectangle) -> some View {
+        content
+            .background(Backdrop(theme: theme).clipShape(shape))
+            .overlay(shape.stroke(theme.style == .dotMatrix ? Color(white: 1, opacity: 0.12) : theme.line, lineWidth: 1))
     }
 }
 
