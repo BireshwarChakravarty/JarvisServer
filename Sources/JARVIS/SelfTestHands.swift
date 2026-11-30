@@ -29,6 +29,7 @@ extension SelfTest {
         let look = await run("ui_look", ["app": "TextEdit"])
         if !look.contains("textarea") { problems.append("didn't find TextEdit's text area: \(look.prefix(200))") }
         notes.append(look.split(separator: "\n").first.map(String.init) ?? "")
+        notes.append("posting keys \(CGPreflightPostEventAccess() ? "allowed" : "not allowed")")
         _ = await run("ui_type", ["text": "Hello from JARVIS"])
         await sleep(0.6)
         let first = appleScript("tell application \"TextEdit\" to get text of document 1").out

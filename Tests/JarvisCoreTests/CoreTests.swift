@@ -427,3 +427,61 @@ final class BriefingTests: XCTestCase {
         XCTAssertFalse(Briefing.due(now: seven.addingTimeInterval(-3 * 3600), lastGiven: nil, calendar: cal))  // 04:00
     }
 }
+
+final class CameraLogicTests: XCTestCase {
+    /// A right hand facing the camera: wrist at the bottom, fingers up; `curl` folds fingers into the palm.
+    func hand(fingersOut: Bool, thumb: String) -> Gesture.Hand {
+        var h: Gesture.Hand = ["wrist": .init(0.5, 0.2)]
+        let xs = ["index": 0.44, "middle": 0.5, "ring": 0.56, "little": 0.61]
+        for (f, x) in xs {
+            h["\(f)Mcp"] = .init(x, 0.40)
+            h["\(f)Pip"] = .init(x, fingersOut ? 0.50 : 0.46)
+            h["\(f)Tip"] = .init(x, fingersOut ? 0.62 : 0.36)
+        }
+        switch thumb {
+        case "out": h["thumbMp"] = .init(0.40, 0.30); h["thumbIp"] = .init(0.34, 0.36); h["thumbTip"] = .init(0.28, 0.42)
+        case "up": h["thumbMp"] = .init(0.42, 0.42); h["thumbIp"] = .init(0.42, 0.50); h["thumbTip"] = .init(0.42, 0.60)
+        case "down": h["thumbMp"] = .init(0.42, 0.30); h["thumbIp"] = .init(0.42, 0.22); h["thumbTip"] = .init(0.42, 0.12)
+        default: h["thumbMp"] = .init(0.45, 0.32); h["thumbIp"] = .init(0.47, 0.34); h["thumbTip"] = .init(0.48, 0.35)
+        }
+        return h
+    }
+
+    func testGestures() {
+        XCTAssertEqual(Gesture.classify(hand(fingersOut: true, thumb: "out")), .openPalm)
+        XCTAssertEqual(Gesture.classify(hand(fingersOut: false, thumb: "up")), .thumbsUp)
+        XCTAssertEqual(Gesture.classify(hand(fingersOut: false, thumb: "down")), .thumbsDown)
+        XCTAssertNil(Gesture.classify(hand(fingersOut: false, thumb: "tucked")))     // a fist
+        XCTAssertNil(Gesture.classify(["wrist": .init(0, 0)]))                        // not enough joints
+    }
+
+    func testGesturesMustBeHeld() {
+        var d = GestureDebouncer()
+        let t = Date()
+        XCTAssertNil(d.feed(.thumbsUp, at: t))
+        XCTAssertNil(d.feed(.thumbsUp, at: t.addingTimeInterval(0.2)))
+        XCTAssertEqual(d.feed(.thumbsUp, at: t.addingTimeInterval(0.5)), .thumbsUp)
+        XCTAssertNil(d.feed(.thumbsUp, at: t.addingTimeInterval(0.9)))                 // once per hold
+        XCTAssertNil(d.feed(nil, at: t.addingTimeInterval(1.0)))
+        XCTAssertNil(d.feed(.openPalm, at: t.addingTimeInterval(1.1)))
+        XCTAssertNil(d.feed(.openPalm, at: t.addingTimeInterval(1.7)))                // still cooling down
+        XCTAssertEqual(d.feed(.openPalm, at: t.addingTimeInterval(2.1)), .openPalm)
+    }
+
+    func testPresence() {
+        var p = PresenceTracker()
+        let t = Date()
+        XCTAssertNil(p.feed(faceSeen: true, at: t))
+        XCTAssertEqual(p.feed(faceSeen: true, at: t.addingTimeInterval(1.2)), .arrived)
+        XCTAssertNil(p.feed(faceSeen: false, at: t.addingTimeInterval(20)))            // looked away
+        XCTAssertNil(p.feed(faceSeen: true, at: t.addingTimeInterval(25)))
+        XCTAssertEqual(p.feed(faceSeen: false, at: t.addingTimeInterval(80)), .left)
+        XCTAssertFalse(p.present)
+    }
+
+    func testFaceThreshold() {
+        let thr = FaceMatch.threshold(selfDistances: [0.30, 0.35, 0.40, 0.32, 0.38])
+        XCTAssertTrue(FaceMatch.isOwner(distances: [0.9, 0.41], threshold: thr))
+        XCTAssertFalse(FaceMatch.isOwner(distances: [0.9, 0.8], threshold: thr))
+    }
+}

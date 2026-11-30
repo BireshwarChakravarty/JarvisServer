@@ -204,6 +204,15 @@ final class UIControl {
         } else if let focused = focusedElement(), UIControl.string(focused, kAXSubroleAttribute) == "AXSecureTextField" {
             throw ToolKit.Problem("The cursor is in a password field; I don't type passwords.")
         }
+        // insert straight into the focused text (no keystrokes needed); keystrokes only where that isn't possible
+        if let f = focusedElement() {
+            var settable: DarwinBoolean = false
+            if AXUIElementIsAttributeSettable(f, kAXSelectedTextAttribute as CFString, &settable) == .success, settable.boolValue,
+               AXUIElementSetAttributeValue(f, kAXSelectedTextAttribute as CFString, text as CFString) == .success {
+                return "Typed \(text.count) characters."
+            }
+        }
+        if !CGPreflightPostEventAccess() { _ = CGRequestPostEventAccess() }
         UIControl.typeKeys(text)
         return "Typed \(text.count) characters."
     }
@@ -254,6 +263,7 @@ final class UIControl {
             default: throw ToolKit.Problem("I don't know the modifier \(m).")
             }
         }
+        if !CGPreflightPostEventAccess() { _ = CGRequestPostEventAccess() }
         for down in [true, false] {
             let ev = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down)
             ev?.flags = flags
