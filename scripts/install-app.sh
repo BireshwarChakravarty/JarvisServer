@@ -84,10 +84,11 @@ if [[ $FRESH == 1 ]]; then
     tccutil reset All "$id" >/dev/null 2>&1 || true                   # every permission, asked afresh
   done
   while security delete-generic-password -s "JARVIS Gemini API Key" >/dev/null 2>&1; do :; done
+  while security delete-generic-password -s "JARVIS Gmail" >/dev/null 2>&1; do :; done      # Gmail sign-in and credentials
   # JARVIS's conversations as Claude Code recorded them (only JARVIS's own folder; your other projects stay)
   find "$HOME/.claude/projects" -maxdepth 1 -type d -name "*JARVIS-Brain*" -exec rm -rf {} + 2>/dev/null || true
-  echo "  ✓ removed: the app, settings, memory, timers, logs, saved Gemini key, signing identity, permissions"
-  echo "    and JARVIS's Claude Code history. (Claude Code itself and your Claude sign-in were left alone.)"
+  echo "  ✓ removed: the app, settings, memory, timers, logs, saved Gemini key, Gmail sign-in, Voice ID, your face,"
+  echo "    the iPhone pairing, signing identity, permissions and JARVIS's Claude Code history. (Claude Code itself and your Claude sign-in were left alone.)"
 fi
 
 echo "▸ Installing to /Applications…"

@@ -249,7 +249,13 @@ jobs:
       - name: A fresh install wipes everything first
         run: |
           mkdir -p "$HOME/Library/Application Support/JARVIS" && echo '[]' > "$HOME/Library/Application Support/JARVIS/memory.json"
+          echo test > "$HOME/Library/Application Support/JARVIS/face.data"
+          defaults write com.jarvisassistant.jarvis companionToken "an-old-pairing-code-for-the-test"
+          security add-generic-password -s "JARVIS Gmail" -a refresh-token -w "not-a-real-token" -U
           curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/scripts/install-app.sh" | bash -s -- --fresh
-          test ! -f "$HOME/Library/Application Support/JARVIS/memory.json" && echo "fresh start ✓"
+          test ! -f "$HOME/Library/Application Support/JARVIS/memory.json" && echo "memory gone ✓"
+          test ! -f "$HOME/Library/Application Support/JARVIS/face.data" && echo "face gone ✓"
+          ! defaults read com.jarvisassistant.jarvis companionToken 2>/dev/null && echo "iPhone pairing gone ✓"
+          ! security find-generic-password -s "JARVIS Gmail" >/dev/null 2>&1 && echo "Gmail sign-in gone ✓"
           sleep 6
           osascript -e 'tell application id "com.jarvisassistant.jarvis" to quit' || true
