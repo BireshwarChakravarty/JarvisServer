@@ -7,6 +7,19 @@ Release numbers are MAJOR.MINOR from the `VERSION` file plus the number of commi
 (`scripts/version.sh`); the running version is at the top of the menu-bar menu. The 30 builds published
 between 14 and 23 November 2026 count as 1.0 to 1.30; everything below "2.0" is from that series.
 
+## 3.3: morning briefing and Voice ID, built from scratch
+
+- Morning briefing:
+    - Given the first time you're at the Mac between 05:00 and noon, or when you say "Good morning" or "Brief me".
+    - Covers weather, today's calendar and reminders, what's unread (email, messages, WhatsApp) and three headlines.
+    - Each part is gathered in parallel with a time limit, so a slow service is left out rather than holding everything up.
+    - Spoken in the natural voice when Gemini is available.
+- Voice ID:
+    - A voiceprint learnt on your Mac from five sentences: mel cepstra modelled by a small Gaussian mixture, against a broad model of voices.
+    - Only your voice wakes JARVIS or follows up.
+    - Teach, test and choose how strict it is in Settings › Voice ID.
+- Verified on GitHub's Mac: Voice ID learnt Apple's Daniel voice and rejected Samantha, Karen, Moira, Fred and Ralph. The briefing comes together in about 6 seconds.
+
 ## 3.2: messages and email, built from scratch
 
 - WhatsApp: reads the WhatsApp Mac app's own database (unread, by person or number, group senders). Sends to people by opening the chat with the text and pressing Return, then confirms in WhatsApp's own record that it went.
