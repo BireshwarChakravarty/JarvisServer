@@ -57,6 +57,14 @@ final class SettingsModel: ObservableObject {
     @Published var gmailSecret = ""
     @Published var gmailStatus = Gmail.shared.signedIn ? "Signed in." : "Not signed in."
     @Published var signingIn = false
+    let recorder = Recorder()
+    @Published var voiceIDOn = Settings.shared.voiceID
+    @Published var strictness = Settings.shared.voiceIDStrictness
+    @Published var enrolStep = -1                  // -1: not teaching; 0…4: sentence being read
+    @Published var recordings: [[Float]] = []
+    @Published var recordingNow = false
+    @Published var voiceIDStatus = VoiceID.shared.enrolled ? "JARVIS knows your voice." : "Not set up."
+    @Published var briefing = Settings.shared.briefing
     @Published var theme = Settings.shared.theme
     @Published var popUp = Settings.shared.popUp
     @Published var hotkey = Settings.shared.hotkey
@@ -87,6 +95,7 @@ struct SettingsView: View {
         TabView {
             voiceTab.tabItem { Label("Voice", systemImage: "waveform") }
             brainTab.tabItem { Label("Brain", systemImage: "brain") }
+            voiceIDTab.tabItem { Label("Voice ID", systemImage: "person.wave.2") }
             permissionsTab.tabItem { Label("Permissions", systemImage: "lock.shield") }
             messagesTab.tabItem { Label("Messages", systemImage: "envelope") }
             lookTab.tabItem { Label("Look", systemImage: "circle.hexagongrid") }
@@ -267,6 +276,90 @@ struct SettingsView: View {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(url) }
     }
 
+    // MARK: Voice ID
+
+    private var voiceIDTab: some View {
+        Form {
+            Section("Only your voice") {
+                Text("Teach JARVIS your voice and he'll ignore “Jarvis” from the TV or anyone else. It's learnt and kept on this Mac only.")
+                    .font(.callout).foregroundStyle(.secondary)
+                if m.enrolStep >= 0 {
+                    Text("Sentence \(m.enrolStep + 1) of \(VoiceID.sentences.count). Read this aloud, at your normal distance from the Mac:")
+                        .font(.callout)
+                    Text("“\(VoiceID.sentences[m.enrolStep])”").font(.title3.weight(.medium)).padding(.vertical, 4)
+                    HStack {
+                        Button(m.recordingNow ? "Listening…" : "Record") { recordSentence() }.disabled(m.recordingNow)
+                        Button("Cancel") { m.enrolStep = -1; m.recordings = []; conductor.enrolling = false }
+                    }
+                } else {
+                    HStack {
+                        Button(VoiceID.shared.enrolled ? "Teach again" : "Teach JARVIS my voice") {
+                            m.recordings = []; m.enrolStep = 0; conductor.enrolling = true
+                        }
+                        if VoiceID.shared.enrolled {
+                            Button("Test it") { testVoice() }.disabled(m.recordingNow)
+                            Button("Forget my voice") { VoiceID.shared.forget(); m.voiceIDOn = false; m.voiceIDStatus = "Not set up." }
+                        }
+                    }
+                }
+                Text(m.voiceIDStatus).font(.callout).foregroundStyle(.secondary)
+                if VoiceID.shared.enrolled {
+                    Toggle("Answer only my voice", isOn: Binding(get: { m.voiceIDOn }, set: { m.voiceIDOn = $0; Settings.shared.voiceID = $0 }))
+                    Picker("How strict", selection: Binding(get: { m.strictness }, set: { m.strictness = $0; Settings.shared.voiceIDStrictness = $0 })) {
+                        Text("Relaxed").tag("relaxed"); Text("Normal").tag("normal"); Text("Strict").tag("strict")
+                    }
+                    .pickerStyle(.segmented)
+                    Text("If he sometimes ignores you, choose Relaxed (or teach him again in the room where you use him). If others still wake him, choose Strict.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onDisappear { if m.enrolStep >= 0 { m.enrolStep = -1; conductor.enrolling = false } }
+    }
+
+    private func recordSentence() {
+        m.recordingNow = true
+        m.recorder.start(conductor.audio)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) {
+            let r = m.recorder.stop(conductor.audio)
+            m.recordingNow = false
+            m.recordings.append(r)
+            if m.enrolStep + 1 < VoiceID.sentences.count {
+                m.enrolStep += 1
+            } else {
+                m.enrolStep = -1
+                conductor.enrolling = false
+                if VoiceID.shared.learn(m.recordings) {
+                    m.voiceIDOn = true
+                    m.voiceIDStatus = "Learnt. JARVIS now answers only your voice."
+                } else {
+                    m.voiceIDStatus = "There wasn't enough clear speech in those recordings; please try again somewhere quieter."
+                }
+                m.recordings = []
+            }
+        }
+    }
+
+    private func testVoice() {
+        m.recordingNow = true
+        m.voiceIDStatus = "Say anything for three seconds…"
+        conductor.enrolling = true
+        m.recorder.start(conductor.audio)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) {
+            let r = m.recorder.stop(conductor.audio)
+            conductor.enrolling = false
+            m.recordingNow = false
+            guard let p = VoiceID.shared.print, let score = p.score(r) else {
+                m.voiceIDStatus = "I didn't hear enough speech; try again."
+                return
+            }
+            let need = p.threshold(VoicePrint.Strictness(rawValue: Settings.shared.voiceIDStrictness) ?? .normal)
+            m.voiceIDStatus = score >= need ? String(format: "That's you (match %.2f, needs %.2f).", score, need)
+                                            : String(format: "That didn't sound like you (match %.2f, needs %.2f).", score, need)
+        }
+    }
+
     // MARK: messages
 
     private var messagesTab: some View {
@@ -372,6 +465,12 @@ struct SettingsView: View {
                 TextField("Your name (optional)", text: $m.name)
                 TextField("How JARVIS addresses you", text: $m.address)
                 TextField("Home city (for the weather)", text: $m.city)
+            }
+            Section("Morning briefing") {
+                Toggle("Brief me the first time I'm at the Mac each morning", isOn: Binding(get: { m.briefing }, set: { m.briefing = $0; Settings.shared.briefing = $0 }))
+                Text("Between 05:00 and noon, once a day: weather, today's calendar and reminders, what's unread, and the headlines. Say “Good morning” or “Brief me” any time.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Brief me now") { conductor.giveBriefing() }
             }
             Section("JARVIS") {
                 Toggle("Open JARVIS when you log in", isOn: Binding(get: { m.loginItem }, set: { on in

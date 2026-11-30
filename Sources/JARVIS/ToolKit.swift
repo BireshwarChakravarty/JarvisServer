@@ -143,6 +143,8 @@ final class ToolKit {
                 return try await Mailspring().compose(to: Mail.address(m.from), subject: Mail.replySubject(m.subject), body: body)
             default: throw Problem(ToolKit.noEmail)
             }
+        case "briefing":
+            return await briefing()
         case "music":
             return try music(a["action"]?.string ?? "", query: a["query"]?.string)
         case "volume":
@@ -168,6 +170,70 @@ final class ToolKit {
         default:
             throw Problem("\(name) is handled by the conversation, not here.")
         }
+    }
+
+    // MARK: the morning briefing
+
+    /// Waits for `work` at most `seconds`, else gives nil (a slow service mustn't hold up the morning).
+    static func within<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async -> T?) async -> T? {
+        await withTaskGroup(of: T?.self) { g in
+            g.addTask { await work() }
+            g.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); return nil }
+            let first = await g.next() ?? nil
+            g.cancelAll()
+            return first
+        }
+    }
+
+    /// Gathers the day's essentials. Anything not set up or not allowed is simply left out.
+    func briefing(now: Date = Date()) async -> String {
+        var b = Briefing()
+        b.date = now
+        b.address = Settings.shared.address
+        b.name = Settings.shared.userName
+        b.place = Settings.shared.homeCity
+        async let weather = ToolKit.within(6) { [self] in await self.weatherCompact() }
+        async let news = ToolKit.within(6) { [self] in try? await self.newsHeadlines(count: 3) }
+        async let email = ToolKit.within(6) { [self] in await self.unreadEmailCount() }
+        b.weather = await weather
+        b.headlines = await news ?? []
+        b.unreadEmail = await email ?? 0
+        let cal = Calendar.current
+        let end = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!
+        if EKEventStore.authorizationStatus(for: .event) == .fullAccess {
+            b.events = events.events(matching: events.predicateForEvents(withStart: now, end: end, calendars: nil))
+                .sorted { $0.startDate < $1.startDate }
+                .map { ($0.title ?? "an event", $0.isAllDay ? "all day" : Clock.time($0.startDate)) }
+        }
+        if EKEventStore.authorizationStatus(for: .reminder) == .fullAccess {
+            let pred = events.predicateForIncompleteReminders(withDueDateStarting: nil, ending: end, calendars: nil)
+            let due: [EKReminder] = await withCheckedContinuation { c in events.fetchReminders(matching: pred) { c.resume(returning: $0 ?? []) } }
+            b.reminders = due.compactMap(\.title)
+        }
+        b.unreadMessages = unreadCount(path: ProcessInfo.processInfo.environment["JARVIS_MESSAGES_DB"]
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages/chat.db").path,
+            sql: "SELECT COUNT(*) AS n FROM message WHERE is_from_me = 0 AND is_read = 0 AND associated_message_type = 0")
+        b.unreadWhatsApp = unreadCount(path: WhatsApp.databasePath,
+            sql: "SELECT SUM(ZUNREADCOUNT) AS n FROM ZWACHATSESSION WHERE ZSESSIONTYPE IN (0, 1)")
+        return b.text()
+    }
+
+    private func unreadCount(path: String, sql: String) -> Int {
+        guard let db = ReadOnlyDB(path: path), let r = try? db.rows(sql).first else { return 0 }
+        return Int(r["n"] ?? "") ?? 0
+    }
+
+    func unreadEmailCount() async -> Int? {
+        switch Settings.shared.emailProvider {
+        case "gmail": return (try? await Gmail.shared.list(query: nil, unread: true, count: 20))?.count
+        case "mailspring": return (try? Mailspring().list(query: nil, unread: true, count: 20))?.count
+        default: return nil
+        }
+    }
+
+    func newsHeadlines(count: Int) async throws -> [String] {
+        let data = try await fetch(News.url(topic: nil, region: Settings.shared.newsRegion))
+        return News.headlines(from: String(decoding: data, as: UTF8.self), count: count)
     }
 
     // MARK: weather and news

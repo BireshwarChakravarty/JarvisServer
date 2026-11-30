@@ -161,6 +161,8 @@ public enum Tools {
         ToolSpec("run_shortcut", "Run one of the user's Shortcuts by name.",
                  params: ["name": str("Shortcut name"), "input": str("Optional text input")], required: ["name"]),
 
+        ToolSpec("briefing", "The morning briefing: weather, today's calendar and reminders, what's unread, and the headlines."),
+
         // memory
         ToolSpec("remember", "Remember a fact about the user for the future (preferences, people, routines).",
                  params: ["fact": str("The fact, in a short sentence")], required: ["fact"]),

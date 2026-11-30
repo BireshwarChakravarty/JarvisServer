@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreGraphics
 import Foundation
 import JarvisCore
 
@@ -48,9 +49,14 @@ final class Conductor {
     private var turnStarted = Date()
     private var listenDeadline: Date?
     private var finishing = false
+    private var listeningFollowUp = false
+    /// Teaching Voice ID: the microphone is busy, so don't listen for requests.
+    var enrolling = false
+    private var briefingNow = false
     private var earFailures = 0
     private var lastLogged = ""
     private var tick: Timer?
+    private var briefingTimer: Timer?
     private var confirmWaiter: CheckedContinuation<Bool, Never>?
     private var resumeAfterConfirm: Phase = .idle
     private var liveBlockedUntil = Date.distantPast
@@ -92,6 +98,7 @@ final class Conductor {
             self.startListening()
         }
         tick = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in self?.onTick() }
+        briefingTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.checkBriefing() }
     }
 
     private func startListening() {
@@ -196,6 +203,7 @@ final class Conductor {
     }
 
     private func heard(_ text: String, final: Bool) {
+        if enrolling { return }
         earFailures = 0                        // the recogniser works
         if final {
             committed = (committed + " " + text).trimmingCharacters(in: .whitespaces)
@@ -257,8 +265,20 @@ final class Conductor {
         }
     }
 
+    /// The last few seconds of microphone audio (16-bit, 16 kHz).
+    func recentAudio(_ seconds: Double) -> Data {
+        ringLock.lock(); defer { ringLock.unlock() }
+        let n = min(ring.count, Int(16000 * 2 * seconds) & ~1)
+        return ring.suffix(n)
+    }
+
     private func woke(_ m: WakeWord.Match) {
         Log.info("ears", "wake word heard\(m.command.isEmpty ? "" : ": \"\(m.command)\"")")
+        // Voice ID: only the owner's voice wakes him
+        guard VoiceID.shared.isOwner(pcm16: recentAudio(3)) else {
+            resetHearing()
+            return
+        }
         if wantsLive {
             startLive()
         } else {
@@ -275,6 +295,7 @@ final class Conductor {
     /// already heard is part of it.
     private func beginListening(followUp: Bool, keep: Bool = false) {
         finishing = false
+        listeningFollowUp = followUp
         if !keep { resetHearing() }
         phase = .listening
         turnStarted = Date()
@@ -306,7 +327,7 @@ final class Conductor {
             Log.info("ears", String(format: "turn ended: quiet %.1f s, words still %.1f s, recogniser lag %.1f s", audioQuiet, textQuiet, max(0, lag)))
             guard !phrase.isEmpty, let ears else {
                 resetHearing()
-                submit(cmd)
+                submitHeard(cmd)
                 return
             }
             // ask the recogniser for the finished sentence: it often holds back the last word until asked
@@ -325,9 +346,18 @@ final class Conductor {
                 if full != cmd { Log.info("ears", "the finished sentence: \(full)") }
                 self.committed = ""
                 self.phrase = ""
-                self.submit(full)
+                self.submitHeard(full)
             }
         }
+    }
+
+    /// A spoken request: a follow-up (no wake word) must be in the owner's voice too.
+    private func submitHeard(_ text: String) {
+        if listeningFollowUp && !VoiceID.shared.isOwner(pcm16: recentAudio(3)) {
+            phase = .idle
+            return
+        }
+        submit(text)
     }
 
     // MARK: on-device conversation
@@ -408,6 +438,7 @@ final class Conductor {
         case .music(let a): return await t("music", ["action": .string(a)])
         case .volume(let c): return await t("volume", ["change": .string(c)])
         case .volumeLevel(let l): return await t("volume", ["level": .num(l)])
+        case .briefing: return await tools.briefing()
         }
     }
 
@@ -566,6 +597,54 @@ final class Conductor {
     var isActive: Bool { [.listening, .thinking, .speaking, .live, .confirming].contains(phase) }
     var hearingReady: Bool { ears != nil }
     var voiceName: String { wantsLive ? "Gemini Live (\(Settings.shared.voice))" : "on-device" }
+
+    // MARK: the morning briefing
+
+    /// Checks once a minute: the first time you're at the Mac between 05:00 and noon, the briefing.
+    func checkBriefing() {
+        guard Settings.shared.briefing, !briefingNow, phase == .idle,
+              Briefing.due(now: Date(), lastGiven: Settings.shared.lastBriefing) else { return }
+        let anyInput = CGEventType(rawValue: UInt32.max)!
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+        guard idle < 90 else { return }                       // you're here
+        giveBriefing()
+    }
+
+    func giveBriefing() {
+        guard !briefingNow else { return }
+        briefingNow = true
+        Settings.shared.lastBriefing = Date()
+        Log.info("briefing", "gathering the morning briefing")
+        Task {
+            let text = await tools.briefing()
+            await MainActor.run {
+                self.briefingNow = false
+                Log.info("briefing", text)
+                self.history.add(.init(you: "Morning briefing", jarvis: text, via: "local"))
+                self.onAlert?("Morning briefing", String(text.prefix(140)))
+                self.deliver(text)
+            }
+        }
+    }
+
+    /// Says something at length: in the natural voice when Gemini is available, else on-device.
+    private func deliver(_ text: String) {
+        if let c = live, c.ready { c.announce(text); return }
+        guard wantsLive else { say(text, then: .listening); return }
+        startLive()
+        var waited = 0.0
+        Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
+            waited += 0.25
+            if let c = self.live, c.ready {
+                t.invalidate()
+                c.announce("Give the user their morning briefing now, warmly and naturally, in your own words: \(text)")
+            } else if self.live == nil || waited > 12 {
+                t.invalidate()
+                self.say(text, then: .listening)
+            }
+        }
+    }
 
     /// "Good evening, sir." at start-up.
     func greet() {

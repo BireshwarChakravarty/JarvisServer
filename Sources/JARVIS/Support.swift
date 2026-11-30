@@ -114,6 +114,12 @@ final class Settings {
     /// "gmail", "mailspring" or "" (not set up).
     var emailProvider: String { get { d.string(forKey: "emailProvider") ?? "" } set { d.set(newValue, forKey: "emailProvider") } }
 
+    // 3.3
+    var voiceID: Bool { get { d.bool(forKey: "voiceID") } set { d.set(newValue, forKey: "voiceID") } }
+    var voiceIDStrictness: String { get { d.string(forKey: "voiceIDStrictness") ?? "normal" } set { d.set(newValue, forKey: "voiceIDStrictness") } }
+    var briefing: Bool { get { d.object(forKey: "briefing") as? Bool ?? true } set { d.set(newValue, forKey: "briefing") } }
+    var lastBriefing: Date? { get { d.object(forKey: "lastBriefing") as? Date } set { d.set(newValue, forKey: "lastBriefing") } }
+
     // the look (3.1)
     var theme: String { get { d.string(forKey: "theme") ?? "dotmatrix" } set { d.set(newValue, forKey: "theme") } }
     var popUp: Bool { get { d.object(forKey: "popUp") as? Bool ?? true } set { d.set(newValue, forKey: "popUp") } }

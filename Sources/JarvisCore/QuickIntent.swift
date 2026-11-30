@@ -10,6 +10,7 @@ public enum QuickIntent: Equatable, Sendable {
     case music(String)          // play, pause, next, previous
     case volume(String)         // up, down, mute, unmute
     case volumeLevel(Int)
+    case briefing
 
     public static func parse(_ raw: String) -> QuickIntent? {
         let t = WakeWord.words(raw).map(\.key).joined(separator: " ")
@@ -23,6 +24,10 @@ public enum QuickIntent: Equatable, Sendable {
         if short, ["what's the date", "whats the date", "what is the date", "what day is it", "what's today's date", "today's date"]
             .contains(where: { t == $0 || t.hasPrefix($0) }) {
             return .date
+        }
+        if short, ["good morning", "morning briefing", "brief me", "my briefing", "what's my day", "whats my day", "what does my day look like",
+                   "the briefing", "daily briefing"].contains(where: { t == $0 || t.hasPrefix($0) || t.hasSuffix($0) }) {
+            return .briefing
         }
         if let secs = timerSeconds(t) {
             var label: String?

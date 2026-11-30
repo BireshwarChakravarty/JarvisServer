@@ -18,6 +18,8 @@ final class AudioEngine {
 
     /// Called on the audio thread with each 16 kHz mono buffer.
     var onMic: ((AVAudioPCMBuffer) -> Void)?
+    /// A second listener (Voice ID recording).
+    var onMicExtra: ((AVAudioPCMBuffer) -> Void)?
     /// Microphone loudness (0…1, smoothed) for the menu bar and for noticing speech.
     private(set) var micLevel: Float = 0
     /// When the microphone last heard something louder than the room's background noise.
@@ -154,6 +156,7 @@ final class AudioEngine {
         }
         guard let out = convertMic(mono) else { return }
         onMic?(out)
+        onMicExtra?(out)
     }
 
     /// Voice processing can deliver several channels; channel 0 is the processed microphone.

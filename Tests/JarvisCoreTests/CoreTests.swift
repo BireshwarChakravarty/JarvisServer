@@ -253,6 +253,8 @@ final class QuickIntentTests: XCTestCase {
         XCTAssertNil(QuickIntent.parse("what time is my meeting with Ravi tomorrow and can you move it"))
         XCTAssertNil(QuickIntent.parse("how long is left on the timer"))
         XCTAssertNil(QuickIntent.parse("play something relaxing by Norah Jones"))
+        XCTAssertEqual(QuickIntent.parse("Good morning, Jarvis"), .briefing)
+        XCTAssertEqual(QuickIntent.parse("brief me"), .briefing)
     }
 }
 
@@ -318,5 +320,110 @@ final class MailTests: XCTestCase {
         XCTAssertEqual(r.code, "4/0Ab"); XCTAssertEqual(r.state, "s1"); XCTAssertNil(r.error)
         XCTAssertEqual(String(decoding: OAuth.form([("a", "x y/z")]), as: UTF8.self), "a=x%20y%2Fz")
         XCTAssertEqual(OAuth.tokens(Data(#"{"access_token":"A","expires_in":3599,"refresh_token":"R"}"#.utf8))?.refresh, "R")
+    }
+}
+
+/// Synthetic speakers: a glottal pulse train shaped by three formant resonators. Speakers differ in
+/// pitch and vocal-tract length (formants scale), like real voices do.
+struct SyntheticSpeaker {
+    let pitch: Double          // Hz
+    let tract: Double          // formant scale (1 = adult male; ~1.18 = adult female)
+    var seed: UInt64
+
+    static let vowels: [(Double, Double, Double)] = [(730, 1090, 2440), (270, 2290, 3010), (300, 870, 2240), (530, 1840, 2480), (570, 840, 2410)]
+
+    mutating func next() -> Double {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return Double(seed >> 11) / Double(1 << 53)
+    }
+
+    /// A "sentence": a run of vowels with small pitch movement and short pauses.
+    mutating func sentence(vowels n: Int = 14) -> [Float] {
+        let sr = 16000.0
+        var out: [Float] = []
+        var phase = 0.0
+        for _ in 0..<n {
+            let v = SyntheticSpeaker.vowels[Int(next() * Double(SyntheticSpeaker.vowels.count)) % SyntheticSpeaker.vowels.count]
+            let f0 = pitch * (0.9 + 0.2 * next())
+            let len = Int(sr * (0.12 + 0.08 * next()))
+            var source = [Double](repeating: 0, count: len)
+            for i in 0..<len {
+                phase += f0 / sr
+                if phase >= 1 { phase -= 1; source[i] = 1 }
+                source[i] += 0.02 * (next() - 0.5)
+            }
+            var y = source
+            for (f, bw) in [(v.0, 80.0), (v.1, 100.0), (v.2, 120.0)] {
+                let r = exp(-Double.pi * bw / sr), th = 2 * Double.pi * f * tract / sr
+                var y1 = 0.0, y2 = 0.0
+                for i in 0..<len {
+                    let o = y[i] + 2 * r * cos(th) * y1 - r * r * y2
+                    y2 = y1; y1 = o; y[i] = o
+                }
+            }
+            let peak = y.map(abs).max() ?? 1
+            out += y.map { Float($0 / peak * 0.5) }
+            out += [Float](repeating: 0, count: Int(sr * 0.05))
+        }
+        return out
+    }
+}
+
+final class VoicePrintTests: XCTestCase {
+    func testLearnsTheOwnerAndRejectsOthers() throws {
+        var owner = SyntheticSpeaker(pitch: 110, tract: 1.0, seed: 1)
+        var woman = SyntheticSpeaker(pitch: 210, tract: 1.18, seed: 2)
+        var otherMan = SyntheticSpeaker(pitch: 135, tract: 0.9, seed: 3)
+        let enrol = (0..<5).map { _ in owner.sentence() }
+        let print = try XCTUnwrap(VoicePrint.learn(enrol))
+        XCTAssertEqual(print.ownScores.count, 5)
+        XCTAssertEqual(print.accepts(owner.sentence()), true, "owner's new sentence")
+        XCTAssertEqual(print.accepts(woman.sentence()), false, "a different (higher, shorter-tract) voice")
+        XCTAssertEqual(print.accepts(otherMan.sentence()), false, "another man's voice")
+        XCTAssertNil(print.accepts([Float](repeating: 0, count: 16000)), "silence: can't tell")
+        // survives saving
+        let saved = try JSONEncoder().encode(print)
+        XCTAssertEqual(try JSONDecoder().decode(VoicePrint.self, from: saved), print)
+    }
+
+    func testFFTMatchesKnownTone() {
+        var re = (0..<512).map { cos(2 * Double.pi * 32 * Double($0) / 512) }, im = [Double](repeating: 0, count: 512)
+        Features.fft(&re, &im)
+        let mags = (0..<256).map { (re[$0] * re[$0] + im[$0] * im[$0]).squareRoot() }
+        XCTAssertEqual(mags.firstIndex(of: mags.max()!), 32)
+    }
+}
+
+final class BriefingTests: XCTestCase {
+    func testComposesTheMorning() {
+        var b = Briefing()
+        let cal = Calendar(identifier: .gregorian)
+        b.date = cal.date(from: DateComponents(year: 2026, month: 11, day: 30, hour: 7, minute: 40))!
+        b.weather = Weather.Compact(temperature: 21, summary: "light rain", high: 27, low: 18, rainChance: 70, isDay: true)
+        b.place = "Kolkata"
+        b.events = [("Design review", "10:00"), ("Lunch with Ravi", "13:00")]
+        b.reminders = ["Call the bank"]
+        b.unreadEmail = 3; b.unreadWhatsApp = 2
+        b.headlines = ["India win the series - BBC", "Markets steady - Reuters"]
+        let t = b.text(calendar: cal)
+        XCTAssertTrue(t.hasPrefix("Good morning, sir. It's Monday 30 November."))
+        XCTAssertTrue(t.contains("umbrella"))
+        XCTAssertTrue(t.contains("2 things today, starting with Design review at 10:00, then one more"))
+        XCTAssertTrue(t.contains("Reminders due: Call the bank."))
+        XCTAssertTrue(t.contains("Waiting for you: 3 unread emails and 2 on WhatsApp."))
+        XCTAssertTrue(t.contains("India win the series; Markets steady"))
+        XCTAssertFalse(t.contains("BBC"))
+        var empty = Briefing(); empty.date = b.date; empty.name = "Bireshwar"
+        XCTAssertTrue(empty.text(calendar: cal).contains("Your calendar is clear today."))
+    }
+
+    func testOncePerMorning() {
+        let cal = Calendar(identifier: .gregorian)
+        let seven = cal.date(from: DateComponents(year: 2026, month: 11, day: 30, hour: 7))!
+        XCTAssertTrue(Briefing.due(now: seven, lastGiven: nil, calendar: cal))
+        XCTAssertFalse(Briefing.due(now: seven, lastGiven: seven.addingTimeInterval(-3600), calendar: cal))
+        XCTAssertTrue(Briefing.due(now: seven, lastGiven: seven.addingTimeInterval(-86400), calendar: cal))
+        XCTAssertFalse(Briefing.due(now: seven.addingTimeInterval(6 * 3600), lastGiven: nil, calendar: cal))   // 13:00
+        XCTAssertFalse(Briefing.due(now: seven.addingTimeInterval(-3 * 3600), lastGiven: nil, calendar: cal))  // 04:00
     }
 }

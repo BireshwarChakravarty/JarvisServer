@@ -120,6 +120,7 @@ jobs:
           defaults write com.jarvisassistant.jarvis voiceMode local
           defaults write com.jarvisassistant.jarvis welcomed -bool true
           defaults write com.jarvisassistant.jarvis bootSequence -bool false    # no greeting over the test speech
+          defaults write com.jarvisassistant.jarvis briefing -bool false        # nor a morning briefing
           open --env JARVIS_CLAUDE_PATH="$RUNNER_TEMP/claude" dist/JARVIS.app
           for i in $(seq 1 60); do grep -q "listening with\|couldn't start listening" "$LOG" && break; sleep 1; done
           grep -E "audio|ears|ERROR" "$LOG" || true
