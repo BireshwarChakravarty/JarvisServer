@@ -546,12 +546,13 @@ struct SettingsView: View {
                 Picker("Theme", selection: Binding(get: { m.theme }, set: { m.theme = $0; hud.setTheme(Theme.named($0)) })) {
                     ForEach(Theme.all) { Text($0.name).tag($0.id) }
                 }
-                .pickerStyle(.segmented)
+                Text(Theme.named(m.theme).blurb).font(.callout).foregroundStyle(.secondary)
                 CoreView(theme: Theme.named(m.theme), phase: .speaking, levels: { (0.4, 0.5) })
-                    .frame(height: 160)
+                    .frame(height: 170)
+                    .padding(10)
                     .frame(maxWidth: .infinity)
-                    .background(Theme.named(m.theme).background)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .background(Backdrop(theme: Theme.named(m.theme)))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             Section("HUD") {
                 Toggle("Pop up when you say “Jarvis”", isOn: Binding(get: { m.popUp }, set: { m.popUp = $0; Settings.shared.popUp = $0 }))

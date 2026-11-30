@@ -267,6 +267,7 @@ enum SelfTest {
     @MainActor
     static func renderAll(to dir: URL) -> [String] {
         var out: [String] = []
+        HUDRender.snapshot = true
         func save<V: View>(_ view: V, _ name: String, _ size: CGSize) {
             let r = ImageRenderer(content: view.frame(width: size.width, height: size.height))
             r.scale = 1
