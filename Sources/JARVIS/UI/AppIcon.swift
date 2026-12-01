@@ -57,7 +57,7 @@ enum AppIcon {
         ctx.addPath(ring); ctx.clip()
         let silver = CGGradient(colorsSpace: cs, colors: [CGColor(gray: 1, alpha: 1), CGColor(gray: 0.78, alpha: 1), CGColor(gray: 0.93, alpha: 1)] as CFArray,
                                 locations: [0, 0.55, 1])!
-        ctx.drawLinearGradient(silver, start: CGPoint(x: 512, y: 760), end: CGPoint(x: 512, y: 264), options: [])
+        ctx.drawLinearGradient(silver, start: CGPoint(x: 512, y: 760), end: CGPoint(x: 512, y: 264), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         ctx.restoreGState()
 
         // the one red signal, riding the ring

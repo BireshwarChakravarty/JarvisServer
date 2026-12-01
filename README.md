@@ -1,8 +1,8 @@
-# J.A.R.V.I.S. 4
+# J.A.R.V.I.S. 5
 
 A voice assistant for your Mac, built from scratch as a native Swift app (about 3 MB).
 
-Say **"Jarvis"** and talk to him.
+Say **"Jarvis"** and talk to him, or press **⌥⌘Space** and type. His character is written down in [docs/CHARACTER.md](docs/CHARACTER.md).
 
 | Part | What it does |
 |---|---|

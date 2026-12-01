@@ -801,7 +801,7 @@ struct HistoryView: View {
                     LazyVStack(alignment: .leading, spacing: 10, pinnedViews: [.sectionHeaders]) {
                         ForEach(groups) { g in
                             Section {
-                                ForEach(g.entries.reversed()) { e in entry(t, e) }
+                                ForEach(g.entries) { e in entry(t, e) }
                             } header: {
                                 Text(dayTitle(g.day).uppercased()).font(.system(size: 10.5, weight: .semibold)).tracking(1.6).foregroundStyle(J.mute(t))
                                     .padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)

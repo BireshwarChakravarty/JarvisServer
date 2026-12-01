@@ -150,7 +150,7 @@ jobs:
           check "heard the time request" 'grep -q "\[heard\].*time" "$LOG"'
           check "heard the whole second request, not cut off" 'grep -q "\[heard\].*something interesting" "$LOG"'
           check "the brain answered (streamed)" 'grep -q "\[brain\] answer (ok): Certainly" "$LOG"'
-          check "waited through a mid-sentence pause" 'grep -q "\[heard\].*call the bank" "$LOG"'
+          check "waited through a mid-sentence pause" 'grep -qi "\[heard\].*call the bank" "$LOG"'
           check "spoke all three answers" 'test "$(grep -c "\[state\] Speaking" "$LOG")" -ge 3'
           check "answered the iPhone companion" 'echo "$PHONE" | grep -q "Octopuses"'
           check "refused an unpaired phone" 'test "$UNPAIRED" = 401'

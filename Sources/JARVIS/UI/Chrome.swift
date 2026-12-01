@@ -256,6 +256,7 @@ struct MaybeScroll<Content: View>: View {
     let scrolls: Bool
     @ViewBuilder let content: Content
     var body: some View {
-        if scrolls { ScrollView { content }.scrollIndicators(.never) } else { VStack(spacing: 0) { content; Spacer(minLength: 0) } }
+        if scrolls { ScrollView { content }.scrollIndicators(.never) }
+        else { VStack(spacing: 0) { content; Spacer(minLength: 0) }.frame(maxHeight: .infinity, alignment: .top).clipped() }
     }
 }

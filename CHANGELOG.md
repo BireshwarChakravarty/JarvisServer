@@ -7,6 +7,33 @@ Release numbers are MAJOR.MINOR from the `VERSION` file plus the number of commi
 (`scripts/version.sh`); the running version is at the top of the menu-bar menu. The 30 builds published
 between 14 and 23 November 2026 count as 1.0 to 1.30; everything below "2.0" is from that series.
 
+## 5.0: soul
+
+JARVIS 5 is about character and craft, not features.
+
+Research behind it:
+- Apple Design Award winners and the best-loved apps:
+    - Things reserves colour for meaning.
+    - Raycast gets depth from surfaces and hairlines, with one bright button and shortcuts shown inline.
+    - Linear builds hierarchy from weight.
+- Apple's guidance on sound, motion and icons.
+- Conversation-design guides on persona.
+
+Changes:
+- His character, written down (docs/CHARACTER.md): five traits, how he speaks, how his tone shifts, and what he never says. Every line now comes from one place.
+    - Greetings read the moment: "Good morning, sir. Eighteen degrees and clear, and two things today, the first at 10:00." Or "Welcome back", or at 1 am, "Still up, sir? I'm here."
+    - Timers: "Your pasta, sir. Twelve minutes, as requested."
+- His own sounds: six earcons (wake, done, thinking, confirm, error, timer), synthesised from scratch, short and quiet, with a family per theme.
+    - They play on their own channel, so a chime never counts as his voice. Before the microphone is set up, they still play.
+- A real first-run setup, eight steps in the theme you choose: welcome, you, look, voice, brain (checks Claude Code is installed and signed in), permissions (each explained before macOS asks), try it, and ready.
+- One design language everywhere:
+    - Settings rebuilt with a sidebar, calm cards, and JARVIS's own switches, choices and fields.
+    - A command bar (⌥⌘Space) that streams his answer; ⌘↵ also speaks it.
+    - A living menu bar core that pulses, spins and moves with his voice, and opens his own panel (right-click for the classic menu).
+    - History as a journal.
+- An app icon drawn by the app at build time, following Apple's guidelines: his mark of a silver ring, a ring of LEDs, a white-hot centre and the one red signal.
+- Motion and light: the HUD's tiles settle in turn (not with Reduce Motion), digits roll, and the light follows the day.
+
 ## 4.1: a new look, five themes
 
 The HUD is redesigned from scratch, after research into today's best interfaces:
