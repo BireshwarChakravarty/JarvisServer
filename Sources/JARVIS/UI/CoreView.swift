@@ -93,9 +93,10 @@ private struct Orb {
         let n = 120
         for k in 0...n {
             let a = Double(k) / Double(n) * 2 * .pi
-            var w = 0.030 * sin(3 * a + t * speed) + 0.022 * sin(5 * a - t * speed * 1.3) + 0.012 * sin(2 * a + t * 0.4)
-            w += level * (0.07 * sin(7 * a + t * 7) + 0.04 * sin(11 * a - t * 9))
-            let rr = r * (1 + w + 0.015 * sin(t * 1.2))
+            // a near-perfect sphere at rest (a slow, barely-there breath), a soft swell with the voice
+            var w = 0.011 * sin(2 * a + t * speed) + 0.007 * sin(3 * a - t * speed * 1.3)
+            w += level * (0.032 * sin(4 * a + t * 5) + 0.016 * sin(6 * a - t * 6.5))
+            let rr = r * (1 + w + 0.012 * sin(t * 1.2) + 0.03 * level)
             let p = pt(a, rr)
             if k == 0 { edge.move(to: p) } else { edge.addLine(to: p) }
         }

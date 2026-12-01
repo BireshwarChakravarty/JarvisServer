@@ -95,38 +95,42 @@ struct MainView: View {
     var body: some View {
         let t = hud.theme
         GeometryReader { geo in
-            let coreSize = min(geo.size.height * 0.52, geo.size.width * 0.42, 440)
+            // one calm column in the middle (core, what was said, the command bar) with the
+            // time, day and vitals beside the core; sized from the window so nothing falls off
+            let core = max(160, min(geo.size.width * 0.42, geo.size.height - 330, 440))
+            let side = max(180, min(320, (geo.size.width - core) / 2 - 64))
             ZStack {
                 AmbientLight(theme: t, phase: hud.phase)
-                VStack(spacing: 0) {
-                    HStack(alignment: .top) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 0) {
                         clock(t)
-                        Spacer(minLength: 40)
-                        weather(t)
+                        today(t).padding(.top, 34)
                     }
-                    .padding(.horizontal, 44).padding(.top, 46)
-                    .opacity(settled ? 1 : 0).offset(y: settled ? 0 : -8)
-                    .animation(.easeOut(duration: 0.7).delay(0.35), value: settled)
-
+                    .frame(width: side, alignment: .leading)
                     Spacer(minLength: 0)
+                    VStack(alignment: .trailing, spacing: 0) {
+                        weather(t)
+                        vitals(t).padding(.top, 34)
+                    }
+                    .frame(width: side, alignment: .trailing)
+                }
+                .padding(.horizontal, 44).padding(.top, 38)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .opacity(settled ? 1 : 0).offset(y: settled ? 0 : -8)
+                .animation(.easeOut(duration: 0.7).delay(0.35), value: settled)
+
+                VStack(spacing: 0) {
                     CoreView(theme: t, phase: hud.phase, levels: hud.levels, still: hud.still, meetings: hud.meetings)
-                        .frame(width: coreSize, height: coreSize)
+                        .frame(width: core, height: core)
                         .scaleEffect(settled ? 1 : 0.7).opacity(settled ? 1 : 0)
                         .animation(.spring(response: 0.9, dampingFraction: 0.8), value: settled)
-                    status(t).padding(.top, 4)
-                    dialogue(t).padding(.top, 14).frame(minHeight: 96, alignment: .top)
+                        .padding(.top, 30)
+                    status(t).padding(.top, 6)
+                    dialogue(t).padding(.top, 12)
                     Spacer(minLength: 0)
-
-                    HStack(alignment: .bottom) {
-                        today(t)
-                        Spacer(minLength: 40)
-                        vitals(t)
-                    }
-                    .padding(.horizontal, 44)
-                    .opacity(settled ? 1 : 0)
-                    .animation(.easeOut(duration: 0.7).delay(0.55), value: settled)
-                    commandBar(t).padding(.top, 18).padding(.bottom, 24)
+                    commandBar(t).padding(.bottom, 22)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if let q = hud.question { confirm(t, q).transition(.opacity.combined(with: .scale(scale: 0.97))) }
                 if ui.historyOpen {
                     HStack(spacing: 0) {
@@ -204,7 +208,6 @@ struct MainView: View {
                 }
             }
         }
-        .frame(maxWidth: 300, alignment: .leading)
     }
 
     private func vitals(_ t: Theme) -> some View {
@@ -259,14 +262,16 @@ struct MainView: View {
                 Text(p).font(Fonts.body(14)).foregroundStyle(t.alert.opacity(0.9)).multilineTextAlignment(.center)
             }
             if !hud.heard.isEmpty {
-                Text(hud.heard).font(Fonts.body(15)).foregroundStyle(t.you.opacity(0.9)).lineLimit(2).multilineTextAlignment(.center)
+                Text(hud.heard).font(Fonts.body(15)).foregroundStyle(t.you.opacity(0.9)).lineLimit(1).truncationMode(.head).multilineTextAlignment(.center)
             }
             if !hud.said.isEmpty {
-                Text(hud.said).font(Fonts.display(23)).foregroundStyle(t.text).lineSpacing(4).lineLimit(4)
-                    .multilineTextAlignment(.center).transition(.opacity)
+                Text(hud.said).font(Fonts.display(22)).foregroundStyle(t.text).lineSpacing(3).lineLimit(3)
+                    .minimumScaleFactor(0.85).truncationMode(.head)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).transition(.opacity)
             }
         }
         .frame(maxWidth: 720)
+        .frame(height: 132, alignment: .top)
         .padding(.horizontal, 40)
         .animation(.easeOut(duration: 0.25), value: hud.said)
     }
