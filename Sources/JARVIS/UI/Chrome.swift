@@ -250,3 +250,12 @@ struct JGroupLabel: View {
         Text(text.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(1.6).foregroundStyle(J.mute(theme)).padding(.top, 6)
     }
 }
+
+/// A scroll view, except in snapshots (which can't draw scrolling content), where it lays out plainly.
+struct MaybeScroll<Content: View>: View {
+    let scrolls: Bool
+    @ViewBuilder let content: Content
+    var body: some View {
+        if scrolls { ScrollView { content }.scrollIndicators(.never) } else { VStack(spacing: 0) { content; Spacer(minLength: 0) } }
+    }
+}

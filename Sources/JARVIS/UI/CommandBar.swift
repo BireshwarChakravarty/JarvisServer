@@ -188,7 +188,7 @@ struct CommandBarView: View {
     }
 
     private func answer(_ t: Theme) -> some View {
-        ScrollView {
+        MaybeScroll(scrolls: m.still == nil) {
             VStack(alignment: .leading, spacing: 14) {
                 Text(m.asked).font(.system(size: 13, weight: .medium)).foregroundStyle(J.mute(t))
                 if m.answer.isEmpty && m.working {
@@ -200,7 +200,6 @@ struct CommandBarView: View {
             }
             .padding(.horizontal, 22).padding(.vertical, 18)
         }
-        .scrollIndicators(.never)
     }
 
     private func footer(_ t: Theme) -> some View {

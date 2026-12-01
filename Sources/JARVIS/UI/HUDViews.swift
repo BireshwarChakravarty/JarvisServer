@@ -797,7 +797,7 @@ struct HistoryView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
+                MaybeScroll(scrolls: hud.still == nil) {
                     LazyVStack(alignment: .leading, spacing: 10, pinnedViews: [.sectionHeaders]) {
                         ForEach(groups) { g in
                             Section {
@@ -811,7 +811,6 @@ struct HistoryView: View {
                     }
                     .padding(.horizontal, 28).padding(.vertical, 14)
                 }
-                .scrollIndicators(.never)
             }
         }
         .frame(minWidth: 560, minHeight: 480)

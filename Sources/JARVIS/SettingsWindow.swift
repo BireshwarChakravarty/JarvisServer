@@ -80,15 +80,15 @@ final class SettingsModel: ObservableObject {
     @Published var pane: Pane = .general
     @Published var key = ""
     @Published var hasKey = Settings.shared.geminiKey != nil
-    @Published var voice = Settings.shared.voice { didSet { Settings.shared.voice = voice } }
-    @Published var accent = Settings.shared.accent { didSet { Settings.shared.accent = accent } }
-    @Published var mode = Settings.shared.voiceMode { didSet { Settings.shared.voiceMode = mode } }
-    @Published var city = Settings.shared.homeCity { didSet { Settings.shared.homeCity = city } }
-    @Published var name = Settings.shared.userName { didSet { Settings.shared.userName = name } }
-    @Published var address = Settings.shared.address { didSet { Settings.shared.address = address } }
-    @Published var localVoice = Settings.shared.localVoiceID { didSet { Settings.shared.localVoiceID = localVoice } }
-    @Published var brainModel = Settings.shared.brainModel { didSet { Settings.shared.brainModel = brainModel } }
-    @Published var homeFolder = Settings.shared.homeFolder { didSet { Settings.shared.homeFolder = homeFolder } }
+    @Published var voice = Settings.shared.voice { didSet { guard live else { return }; Settings.shared.voice = voice } }
+    @Published var accent = Settings.shared.accent { didSet { guard live else { return }; Settings.shared.accent = accent } }
+    @Published var mode = Settings.shared.voiceMode { didSet { guard live else { return }; Settings.shared.voiceMode = mode } }
+    @Published var city = Settings.shared.homeCity { didSet { guard live else { return }; Settings.shared.homeCity = city } }
+    @Published var name = Settings.shared.userName { didSet { guard live else { return }; Settings.shared.userName = name } }
+    @Published var address = Settings.shared.address { didSet { guard live else { return }; Settings.shared.address = address } }
+    @Published var localVoice = Settings.shared.localVoiceID { didSet { guard live else { return }; Settings.shared.localVoiceID = localVoice } }
+    @Published var brainModel = Settings.shared.brainModel { didSet { guard live else { return }; Settings.shared.brainModel = brainModel } }
+    @Published var homeFolder = Settings.shared.homeFolder { didSet { guard live else { return }; Settings.shared.homeFolder = homeFolder } }
     @Published var geminiStatus = ""
     @Published var brainStatus = ""
     @Published var brainOK: Bool?
@@ -97,27 +97,27 @@ final class SettingsModel: ObservableObject {
     @Published var granted: [Perm: Bool] = [:]
     @Published var whatsAppData = false
     @Published var mailspringData = false
-    @Published var emailProvider = Settings.shared.emailProvider { didSet { Settings.shared.emailProvider = emailProvider } }
+    @Published var emailProvider = Settings.shared.emailProvider { didSet { guard live else { return }; Settings.shared.emailProvider = emailProvider } }
     @Published var gmailId = Gmail.shared.clientId
     @Published var gmailSecret = ""
     @Published var gmailStatus = Gmail.shared.signedIn ? "Signed in." : "Not signed in."
     @Published var signingIn = false
     let recorder = Recorder()
-    @Published var voiceIDOn = Settings.shared.voiceID { didSet { Settings.shared.voiceID = voiceIDOn } }
-    @Published var strictness = Settings.shared.voiceIDStrictness { didSet { Settings.shared.voiceIDStrictness = strictness } }
+    @Published var voiceIDOn = Settings.shared.voiceID { didSet { guard live else { return }; Settings.shared.voiceID = voiceIDOn } }
+    @Published var strictness = Settings.shared.voiceIDStrictness { didSet { guard live else { return }; Settings.shared.voiceIDStrictness = strictness } }
     @Published var enrolStep = -1                  // -1: not teaching; 0…4: sentence being read
     @Published var recordings: [[Float]] = []
     @Published var recordingNow = false
     @Published var voiceIDStatus = VoiceID.shared.enrolled ? "I know your voice." : "Not set up yet."
-    @Published var briefing = Settings.shared.briefing { didSet { Settings.shared.briefing = briefing } }
+    @Published var briefing = Settings.shared.briefing { didSet { guard live else { return }; Settings.shared.briefing = briefing } }
     @Published var camera = Settings.shared.camera
-    @Published var cameraGestures = Settings.shared.cameraGestures { didSet { Settings.shared.cameraGestures = cameraGestures } }
-    @Published var cameraOnlyOwner = Settings.shared.cameraOnlyOwner { didSet { Settings.shared.cameraOnlyOwner = cameraOnlyOwner } }
+    @Published var cameraGestures = Settings.shared.cameraGestures { didSet { guard live else { return }; Settings.shared.cameraGestures = cameraGestures } }
+    @Published var cameraOnlyOwner = Settings.shared.cameraOnlyOwner { didSet { guard live else { return }; Settings.shared.cameraOnlyOwner = cameraOnlyOwner } }
     @Published var faceStatus = Camera.shared.knowsOwner ? "I know your face." : "Not learnt yet."
-    @Published var popUp = Settings.shared.popUp { didSet { Settings.shared.popUp = popUp } }
+    @Published var popUp = Settings.shared.popUp { didSet { guard live else { return }; Settings.shared.popUp = popUp } }
     @Published var hotkey = Settings.shared.hotkey
-    @Published var sounds = Settings.shared.sounds { didSet { Settings.shared.sounds = sounds } }
-    @Published var boot = Settings.shared.bootSequence { didSet { Settings.shared.bootSequence = boot } }
+    @Published var sounds = Settings.shared.sounds { didSet { guard live else { return }; Settings.shared.sounds = sounds } }
+    @Published var boot = Settings.shared.bootSequence { didSet { guard live else { return }; Settings.shared.bootSequence = boot } }
     @Published var companion = Settings.shared.companion
     @Published var companionHost = ""
     @Published var companionStatus = ""
@@ -150,7 +150,7 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             sidebar(t).frame(width: 214)
             Rectangle().fill(J.hairline).frame(width: 1)
-            ScrollView {
+            MaybeScroll(scrolls: m.live) {
                 VStack(alignment: .leading, spacing: 14) { page(t) }
                     .padding(.horizontal, 36).padding(.top, 46).padding(.bottom, 36)
                     .frame(maxWidth: 680, alignment: .leading)
@@ -158,7 +158,6 @@ struct SettingsView: View {
                     .id(m.pane)
                     .transition(.opacity.combined(with: .offset(y: 6)))
             }
-            .scrollIndicators(.never)
         }
         .background(ZStack { Backdrop(theme: t).equatable(); Color.black.opacity(0.35) }.ignoresSafeArea())
         .preferredColorScheme(.dark)
