@@ -4,8 +4,24 @@ All builds are published to the `jarvis-latest` release after passing unit tests
 on Apple Silicon, a real launch, packaging, and a clean install on a fresh Mac.
 
 Release numbers are MAJOR.MINOR from the `VERSION` file plus the number of commits since it last changed
-(`scripts/version.sh`); the running version is at the top of the menu-bar menu. The 30 builds published
+(`scripts/version.sh`); the running version is in About JARVIS and at the top of the menu-bar menu. The 30 builds published
 between 14 and 23 November 2026 count as 1.0 to 1.30; everything below "2.0" is from that series.
+
+## 6.0: one window, made properly
+
+A new JARVIS, rebuilt around what worked best in JARVIS 2: one calm window instead of panels and pop-ups.
+
+- **His window.** His core in the middle, alive while he listens, thinks and speaks; what you said and what he answers beneath it; the time, your day, the weather and your Mac's vitals beside it; a command bar to type or talk. Close it and he keeps listening. JARVIS now has a Dock icon, an app menu and ⌘J to bring him back.
+- **A living core.** A liquid orb that breathes at rest and swells with his voice, with a voice ring, a thinking arc and a 12-hour dial with your meetings on it. Dot Matrix draws him as a field of lights.
+- **Questions you can answer on screen.** Before he sends a message or runs a command, a card asks you: say yes or no, or press Go ahead or Don't.
+- **History** slides in from the side, searchable, grouped by day.
+- **The island**: a small pill at the top of the screen for timers and, while the window is hidden, the conversation.
+- **Setup** happens inside the window, in eight short steps, and fits any screen.
+- **Settings** is a standard Mac settings window. The menu-bar menu is a plain menu.
+- **His natural voice for everything he says**, not just conversations: greetings, timers and briefings too. Apple's voice is only the fallback.
+- **A new icon**: his core on night blue.
+- **Fixed** (from a line-by-line audit): two threads sharing the audio converters; the microphone reading the Gemini connection while it was being replaced; a dead brain process taking JARVIS down with it; Gemini connections that were never released; dates in timers that could be missing; a malformed Gmail message id; the island vanishing when shown again as it faded.
+- **Checked on a real Mac for every build**: GitHub's Mac now opens every window (each light and state, each setup step, every settings page, a question, history and the island) and photographs it, and each picture is reviewed before release.
 
 ## 5.1.4: no more crash on "Jarvis", and he no longer hears himself
 
