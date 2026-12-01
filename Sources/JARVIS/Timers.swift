@@ -42,8 +42,10 @@ final class Timers {
             throw ToolKit.Problem("I need the alarm time as hours and minutes, like 06:30.")
         }
         let cal = Calendar.current
-        var when = cal.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: Date())!
-        if when <= Date() { when = cal.date(byAdding: .day, value: 1, to: when)! }
+        guard var when = cal.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: Date()) else {
+            throw ToolKit.Problem("I couldn't work out that time.")
+        }
+        if when <= Date() { when = cal.date(byAdding: .day, value: 1, to: when) ?? when.addingTimeInterval(86400) }
         let item = Item(id: UUID(), label: label ?? "alarm", fireAt: when, isAlarm: true)
         schedule(item)
         let day = cal.isDateInToday(when) ? "today" : "tomorrow"

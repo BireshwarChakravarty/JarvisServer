@@ -242,7 +242,7 @@ final class ToolKit {
     /// Timed events left today, soonest first (nil without calendar access).
     func today(now: Date = Date()) -> [(title: String, start: Date)]? {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return nil }
-        let end = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now))!
+        let end = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now)) ?? now.addingTimeInterval(86400)
         return events.events(matching: events.predicateForEvents(withStart: now, end: end, calendars: nil))
             .filter { !$0.isAllDay }.sorted { $0.startDate < $1.startDate }
             .map { ($0.title ?? "An event", $0.startDate) }
@@ -262,7 +262,7 @@ final class ToolKit {
         b.headlines = await news ?? []
         b.unreadEmail = await email ?? 0
         let cal = Calendar.current
-        let end = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!
+        let end = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now)) ?? now.addingTimeInterval(86400)
         if EKEventStore.authorizationStatus(for: .event) == .fullAccess {
             b.events = events.events(matching: events.predicateForEvents(withStart: now, end: end, calendars: nil))
                 .sorted { $0.startDate < $1.startDate }
@@ -363,14 +363,14 @@ final class ToolKit {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
         guard let w = word?.lowercased().trimmingCharacters(in: .whitespaces), !w.isEmpty, w != "today" else { return today }
-        if w == "tomorrow" { return cal.date(byAdding: .day, value: 1, to: today)! }
-        if w == "yesterday" { return cal.date(byAdding: .day, value: -1, to: today)! }
+        if w == "tomorrow" { return cal.date(byAdding: .day, value: 1, to: today) ?? today.addingTimeInterval(86400) }
+        if w == "yesterday" { return cal.date(byAdding: .day, value: -1, to: today) ?? today.addingTimeInterval(-86400) }
         let names = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
         if let i = names.firstIndex(where: { w.hasSuffix($0) }) {
             let now = cal.component(.weekday, from: today) - 1
             var delta = (i - now + 7) % 7
             if delta == 0 && w.hasPrefix("next") { delta = 7 }
-            return cal.date(byAdding: .day, value: delta, to: today)!
+            return cal.date(byAdding: .day, value: delta, to: today) ?? today.addingTimeInterval(Double(delta) * 86400)
         }
         if let d = Clock.parseLocal(w) { return cal.startOfDay(for: d) }
         return today
@@ -379,7 +379,7 @@ final class ToolKit {
     func calendarEvents(day: String?, days: Int) async throws -> String {
         try await calendarAccess()
         let start = ToolKit.dayStart(day)
-        let end = Calendar.current.date(byAdding: .day, value: max(1, min(days, 31)), to: start)!
+        let end = Calendar.current.date(byAdding: .day, value: max(1, min(days, 31)), to: start) ?? start.addingTimeInterval(Double(max(1, min(days, 31))) * 86400)
         let pred = events.predicateForEvents(withStart: start, end: end, calendars: nil)
         let list = events.events(matching: pred).sorted { $0.startDate < $1.startDate }
         let label = days > 1 ? "from \(Clock.day(start)) for \(days) days" : Clock.day(start)
