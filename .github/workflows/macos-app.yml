@@ -259,3 +259,16 @@ jobs:
           ! security find-generic-password -s "JARVIS Gmail" >/dev/null 2>&1 && echo "Gmail sign-in gone ✓"
           sleep 6
           osascript -e 'tell application id "com.jarvisassistant.jarvis" to quit' || true
+      - name: The uninstaller removes every trace
+        run: |
+          # give it things to remove: a running app, keys, settings
+          open /Applications/JARVIS.app; sleep 6
+          security add-generic-password -s "JARVIS Gemini API Key" -a gemini -w "not-a-real-key" -U
+          security add-generic-password -s "JARVIS Gmail" -a refresh-token -w "not-a-real-token" -U
+          defaults write com.jarvisassistant.jarvis theme glass
+          curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/scripts/uninstall.sh" | bash -s -- --yes
+          test ! -e /Applications/JARVIS.app && echo "app gone ✓"
+          test ! -e "$HOME/Library/Application Support/JARVIS" && echo "data gone ✓"
+          ! defaults read com.jarvisassistant.jarvis theme 2>/dev/null && echo "settings gone ✓"
+          ! security find-generic-password -s "JARVIS Gemini API Key" >/dev/null 2>&1 && echo "Gemini key gone ✓"
+          ! pgrep -f "JARVIS.app/Contents/MacOS" >/dev/null && echo "not running ✓"

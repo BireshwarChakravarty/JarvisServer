@@ -30,6 +30,12 @@ Requirements:
 - [Claude Code](https://claude.com/code) installed and signed in, for the brain.
 - A free [Gemini API key](https://aistudio.google.com/apikey), for the natural voice. Paste it in Settings.
 
+To remove JARVIS completely (the app and everything it stored; Claude Code is left alone):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/BireshwarChakravarty/JarvisServer/claude/eager-newton-yifemd/scripts/uninstall.sh | bash
+```
+
 ## Build
 
 ```bash
