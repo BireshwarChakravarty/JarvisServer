@@ -19,13 +19,18 @@ extension SelfTest {
             if err { problems.append("\(name): \(t.prefix(160))") }
             return t
         }
-        appleScript("""
-            tell application "TextEdit"
-                activate
-                make new document
-            end tell
-            """)
+        // open a blank document in TextEdit the way Finder would (no AppleScript, so no
+        // "control TextEdit" consent dialog can appear and take the keyboard)
+        let doc = tempDir().appendingPathComponent("hands-\(UUID().uuidString.prefix(6)).txt")
+        try? Data().write(to: doc)
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        if let editor = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") {
+            _ = try? await NSWorkspace.shared.open([doc], withApplicationAt: editor, configuration: cfg)
+        }
         await sleep(2.5)
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").first?.activate()
+        await sleep(0.5)
         let look = await run("ui_look", ["app": "TextEdit"])
         if !look.contains("textarea") { problems.append("didn't find TextEdit's text area: \(look.prefix(200))") }
         notes.append(look.split(separator: "\n").first.map(String.init) ?? "")
@@ -51,12 +56,8 @@ extension SelfTest {
         } else {
             notes.append("screen reading not permitted here")
         }
-        appleScript("""
-            tell application "TextEdit"
-                close every document saving no
-                quit
-            end tell
-            """)
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit") { app.forceTerminate() }
+        try? FileManager.default.removeItem(at: doc)
         record("hands", problems.isEmpty ? .pass : .fail, problems.isEmpty ? notes.joined(separator: "; ") : problems.joined(separator: " | "))
     }
 }
