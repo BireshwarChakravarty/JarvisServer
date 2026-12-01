@@ -8,6 +8,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
     private let hud: HUDModel
     private let windows: HUDWindows
     private let openSettings: () -> Void
+    /// Runs the first-run setup again.
+    var openSetup: (() -> Void)?
 
     init(conductor: Conductor, hud: HUDModel, windows: HUDWindows, openSettings: @escaping () -> Void) {
         self.conductor = conductor
@@ -87,6 +89,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
         add(menu, "Settings…", #selector(settings), ",")
+        add(menu, "Set Up JARVIS…", #selector(setup), "")
         add(menu, "Show Log", #selector(showLog), "")
         menu.addItem(.separator())
         add(menu, "Quit JARVIS", #selector(quit), "q")
@@ -109,6 +112,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
     }
 
     @objc private func talk() { conductor.talk() }
+    @objc private func setup() { openSetup?() }
     @objc private func toggleHUD() { windows.toggleHUD() }
     @objc private func toggleMini() { windows.toggleMini() }
     @objc private func showHistory() { windows.showHistory() }

@@ -128,6 +128,9 @@ final class Settings {
     // 3.6 home
     var homeFolder: String { get { d.string(forKey: "homeFolder") ?? "Home" } set { d.set(newValue, forKey: "homeFolder") } }
 
+    /// The first-run setup has been completed.
+    var onboarded: Bool { get { d.bool(forKey: "onboarded") } set { d.set(newValue, forKey: "onboarded") } }
+
     // 3.7 iPhone companion (off until switched on)
     var companion: Bool { get { d.bool(forKey: "companion") } set { d.set(newValue, forKey: "companion") } }
 

@@ -119,6 +119,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/claude"
           defaults write com.jarvisassistant.jarvis voiceMode local
           defaults write com.jarvisassistant.jarvis welcomed -bool true
+          defaults write com.jarvisassistant.jarvis onboarded -bool true      # setup is checked by its snapshots
           defaults write com.jarvisassistant.jarvis bootSequence -bool false    # no greeting over the test speech
           defaults write com.jarvisassistant.jarvis briefing -bool false        # nor a morning briefing
           defaults write com.jarvisassistant.jarvis companion -bool true        # the iPhone companion, asked over HTTP below

@@ -17,7 +17,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var menuBar: MenuBar?
     var settings: SettingsWindow?
     let hotkey = Hotkey()
+    var onboarding: Onboarding?
     private var wasActive = false
+    private var booted = false
 
     func applicationDidFinishLaunching(_ note: Notification) {
         // only one JARVIS at a time: they'd share the microphone and the tool bridge
@@ -42,7 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         conductor.onAlert = { [weak self] title, message in self?.windows.showBanner(title: title, message: message) }
         Hotkey.handler = { [weak self] in self?.conductor.hotkey() }
         applyLook()
-        conductor.start()
+        let needsSetup = !Settings.shared.onboarded
+        conductor.start(hearing: !needsSetup)
         Camera.shared.onPresence = { [weak self] e in self?.conductor.presence(e) }
         Camera.shared.onGesture = { [weak self] g in self?.conductor.gesture(g) }
         if Settings.shared.camera { Camera.shared.start() }
@@ -52,10 +55,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sync()
 
         if CommandLine.arguments.contains("--show-hud") { windows.showHUD() }
-        if !UserDefaults.standard.bool(forKey: "welcomed") {
-            UserDefaults.standard.set(true, forKey: "welcomed")
-            settings?.show()
+        let setup = Onboarding(conductor: conductor, hud: hud)
+        setup.onEnd = { [weak self] _, openHUD in
+            guard let self else { return }
+            self.conductor.beginHearing()
+            if openHUD { self.windows.showHUD() }
+            self.bootOnce()
         }
+        onboarding = setup
+        menuBar?.openSetup = { [weak self] in self?.onboarding?.show() }
+        if needsSetup { setup.show() } else { bootOnce() }
+    }
+
+    /// The start-up sequence and greeting, once per launch (after the first-run setup, if any).
+    func bootOnce() {
+        guard !booted else { return }
+        booted = true
         let c = conductor
         windows.boot(checks: [
             ("Audio", { c.audio.running ? (c.audio.echoCancelling ? "online, echo cancellation on" : "online") : "waiting for the microphone" }),

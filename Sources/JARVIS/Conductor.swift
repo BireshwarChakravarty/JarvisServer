@@ -69,7 +69,7 @@ final class Conductor {
 
     // MARK: start
 
-    func start() {
+    func start(hearing: Bool = true) {
         brain.instructions = { [weak self] in self?.brainInstructions() ?? "" }
         tools.confirm = { [weak self] q in await self?.confirm(q) ?? false }
         timers.onFire = { [weak self] text in
@@ -87,9 +87,22 @@ final class Conductor {
         do { try server.start(); toolServer = server } catch { Log.error("bridge", "tool bridge failed: \(error.localizedDescription)") }
         brain.start()
 
+        // On a first run the onboarding asks for the microphone, with an explanation, instead.
+        if hearing || AudioEngine.micPermission() == .authorized { beginHearing() }
+        tick = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in self?.onTick() }
+        briefingTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.checkBriefing() }
+    }
+
+    private var hearingBegun = false
+
+    /// Asks for the microphone (once) and starts listening.
+    func beginHearing() {
+        guard !hearingBegun else { return }
+        hearingBegun = true
         AudioEngine.requestMic { [weak self] granted in
             guard let self else { return }
             if !granted {
+                self.hearingBegun = false
                 self.problem = "JARVIS needs the microphone. Allow it in System Settings › Privacy & Security › Microphone."
                 self.onAlert?("Microphone", "JARVIS can't hear you: allow the microphone in System Settings.")
                 self.phase = .unavailable
@@ -97,8 +110,6 @@ final class Conductor {
             }
             self.startListening()
         }
-        tick = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in self?.onTick() }
-        briefingTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.checkBriefing() }
     }
 
     private func startListening() {

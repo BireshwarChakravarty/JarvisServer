@@ -285,6 +285,11 @@ enum SelfTest {
             save(MiniView(model: HUDModel.sample(theme: theme, phase: .speaking)), "mini-\(theme.id)", CGSize(width: 320, height: 88))
             save(BannerView(theme: theme, title: "Timer", message: "Sir, your pasta timer is done."), "banner-\(theme.id)", CGSize(width: 440, height: 74))
         }
+        for step in OnboardingModel.Step.allCases {
+            save(OnboardingView(m: .sample(step)), "onboard-\(step.rawValue + 1)-\(step.name.lowercased().replacingOccurrences(of: " ", with: "-"))", CGSize(width: 920, height: 660))
+        }
+        save(OnboardingView(m: .sample(.look, theme: .glass)), "onboard-look-glass", CGSize(width: 920, height: 660))
+        save(OnboardingView(m: .sample(.permissions, theme: .chronograph)), "onboard-permissions-chronograph", CGSize(width: 920, height: 660))
         return out
     }
 
@@ -293,7 +298,7 @@ enum SelfTest {
         let dir = URL(fileURLWithPath: snapshots ?? tempDir().appendingPathComponent("snapshots").path)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let made: [String] = await MainActor.run { renderAll(to: dir) }
-        let expected = Theme.all.count * 6
+        let expected = Theme.all.count * 6 + OnboardingModel.Step.allCases.count + 2
         record("hud", made.count == expected ? .pass : .fail, "\(made.count) of \(expected) views rendered to \(dir.path)")
     }
 
