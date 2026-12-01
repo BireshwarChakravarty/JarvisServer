@@ -8,6 +8,7 @@ final class Island {
     private var panel: NSPanel?
     private let model: IslandModel
     private var hideWork: DispatchWorkItem?
+    private var generation = 0
 
     init(hud: HUDModel) { model = IslandModel(hud: hud) }
 
@@ -46,20 +47,24 @@ final class Island {
         guard let p = panel, let screen = NSScreen.main else { return }
         let f = screen.visibleFrame
         p.setFrameTopLeftPoint(NSPoint(x: f.midX - 230, y: f.maxY - 8))
-        if !p.isVisible {
-            p.alphaValue = 0
-            p.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { $0.duration = 0.2; p.animator().alphaValue = 1 }
-        }
+        hideWork?.cancel()
+        generation += 1
+        if !p.isVisible { p.alphaValue = 0; p.orderFrontRegardless() }
+        // also rescues a fade-out that was under way
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.2; p.animator().alphaValue = 1 }
     }
 
     private func scheduleHide(after s: Double) {
         hideWork?.cancel()
+        generation += 1
+        let mine = generation
         let w = DispatchWorkItem { [weak self] in
             guard let p = self?.panel else { return }
             NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; p.animator().alphaValue = 0 }, completionHandler: {
+                // shown again while fading: stay
+                guard let self, self.generation == mine else { return }
                 p.orderOut(nil)
-                self?.model.notice = nil
+                self.model.notice = nil
             })
         }
         hideWork = w
