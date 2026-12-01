@@ -105,7 +105,7 @@ extension SelfTest {
         // the real thing: the document open in the front window
         if Accessibility.trusted {
             DocumentReader.FrontApp.shared.start()
-            NSWorkspace.shared.open([pdfURL], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Preview.app"), configuration: NSWorkspace.OpenConfiguration())
+            _ = try? await NSWorkspace.shared.open([pdfURL], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Preview.app"), configuration: NSWorkspace.OpenConfiguration())
             await sleep(4)
             NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Preview").first?.activate()
             await sleep(1.5)
