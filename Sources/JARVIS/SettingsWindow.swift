@@ -7,13 +7,13 @@ import ServiceManagement
 import Speech
 import SwiftUI
 
-/// The settings window, in JARVIS's own design: a sidebar of pages, each a few calm cards.
+/// JARVIS's settings, the standard macOS way: a sidebar of sections, each a native form.
 final class SettingsWindow {
     private var window: NSWindow?
     private let conductor: Conductor
     private let hud: HUDModel
     private let onLook: () -> Void
-    private let model = SettingsModel()
+    let model = SettingsModel()
     /// Runs the first-run setup again.
     var openSetup: (() -> Void)?
 
@@ -27,16 +27,17 @@ final class SettingsWindow {
         if let pane { model.pane = pane }
         if window == nil {
             let view = SettingsView(conductor: conductor, hud: hud, m: model, onLook: onLook, onSetup: { [weak self] in self?.openSetup?() })
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-            w.titlebarAppearsTransparent = true
-            w.titleVisibility = .hidden
             w.title = "JARVIS Settings"
+            w.titlebarAppearsTransparent = true
+            w.toolbarStyle = .unified
             w.contentView = NSHostingView(rootView: view)
-            w.contentMinSize = NSSize(width: 820, height: 560)
+            w.contentMinSize = NSSize(width: 700, height: 480)
             w.appearance = NSAppearance(named: .darkAqua)
             w.isReleasedWhenClosed = false
-            w.center()
+            w.setFrameAutosaveName("JARVIS settings window")
+            if !w.setFrameUsingName("JARVIS settings window") { w.center() }
             window = w
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -47,37 +48,50 @@ final class SettingsWindow {
 
 final class SettingsModel: ObservableObject {
     enum Pane: String, CaseIterable, Identifiable {
-        case general, voice, brain, look, permissions, voiceID, camera, messages, iphone
+        case general, voice, brain, permissions, voiceID, camera, messages, iphone
         var id: String { rawValue }
         var title: String {
             switch self {
             case .general: return "General"
             case .voice: return "Voice"
             case .brain: return "Brain"
-            case .look: return "Look"
             case .permissions: return "Permissions"
             case .voiceID: return "Voice ID"
             case .camera: return "Camera"
-            case .messages: return "Messages"
+            case .messages: return "Messages & Mail"
             case .iphone: return "iPhone"
             }
         }
         var symbol: String {
             switch self {
-            case .general: return "person.crop.circle"
+            case .general: return "gearshape"
             case .voice: return "waveform"
-            case .brain: return "sparkle"
-            case .look: return "circle.hexagongrid"
-            case .permissions: return "lock.shield"
+            case .brain: return "sparkles"
+            case .permissions: return "hand.raised"
             case .voiceID: return "person.wave.2"
             case .camera: return "camera"
-            case .messages: return "bubble.left.and.text.bubble.right"
+            case .messages: return "envelope"
             case .iphone: return "iphone"
+            }
+        }
+        var tint: Color {
+            switch self {
+            case .general: return .gray
+            case .voice: return .pink
+            case .brain: return .orange
+            case .permissions: return .blue
+            case .voiceID: return .purple
+            case .camera: return .green
+            case .messages: return .cyan
+            case .iphone: return .indigo
             }
         }
     }
 
-    @Published var pane: Pane = .general
+    /// For snapshots: nothing is read from, or saved to, the system.
+    var live = true
+
+    @Published var pane: Pane? = .general
     @Published var key = ""
     @Published var hasKey = Settings.shared.geminiKey != nil
     @Published var voice = Settings.shared.voice { didSet { guard live else { return }; Settings.shared.voice = voice } }
@@ -89,6 +103,7 @@ final class SettingsModel: ObservableObject {
     @Published var localVoice = Settings.shared.localVoiceID { didSet { guard live else { return }; Settings.shared.localVoiceID = localVoice } }
     @Published var brainModel = Settings.shared.brainModel { didSet { guard live else { return }; Settings.shared.brainModel = brainModel } }
     @Published var homeFolder = Settings.shared.homeFolder { didSet { guard live else { return }; Settings.shared.homeFolder = homeFolder } }
+    @Published var listening = Settings.shared.listening
     @Published var geminiStatus = ""
     @Published var brainStatus = ""
     @Published var brainOK: Bool?
@@ -105,33 +120,29 @@ final class SettingsModel: ObservableObject {
     let recorder = Recorder()
     @Published var voiceIDOn = Settings.shared.voiceID { didSet { guard live else { return }; Settings.shared.voiceID = voiceIDOn } }
     @Published var strictness = Settings.shared.voiceIDStrictness { didSet { guard live else { return }; Settings.shared.voiceIDStrictness = strictness } }
-    @Published var enrolStep = -1                  // -1: not teaching; 0…4: sentence being read
+    @Published var enrolStep = -1
     @Published var recordings: [[Float]] = []
     @Published var recordingNow = false
-    @Published var voiceIDStatus = VoiceID.shared.enrolled ? "I know your voice." : "Not set up yet."
+    @Published var voiceIDStatus = VoiceID.shared.enrolled ? "JARVIS knows your voice." : "Not set up."
     @Published var briefing = Settings.shared.briefing { didSet { guard live else { return }; Settings.shared.briefing = briefing } }
     @Published var camera = Settings.shared.camera
     @Published var cameraGestures = Settings.shared.cameraGestures { didSet { guard live else { return }; Settings.shared.cameraGestures = cameraGestures } }
     @Published var cameraOnlyOwner = Settings.shared.cameraOnlyOwner { didSet { guard live else { return }; Settings.shared.cameraOnlyOwner = cameraOnlyOwner } }
-    @Published var faceStatus = Camera.shared.knowsOwner ? "I know your face." : "Not learnt yet."
+    @Published var faceStatus = Camera.shared.knowsOwner ? "JARVIS knows your face." : "Not learnt yet."
     @Published var popUp = Settings.shared.popUp { didSet { guard live else { return }; Settings.shared.popUp = popUp } }
     @Published var hotkey = Settings.shared.hotkey
     @Published var sounds = Settings.shared.sounds { didSet { guard live else { return }; Settings.shared.sounds = sounds } }
-    @Published var boot = Settings.shared.bootSequence { didSet { guard live else { return }; Settings.shared.bootSequence = boot } }
+    @Published var greeting = Settings.shared.bootSequence { didSet { guard live else { return }; Settings.shared.bootSequence = greeting } }
     @Published var companion = Settings.shared.companion
     @Published var companionHost = ""
     @Published var companionStatus = ""
     @Published var pairing = 0
-    @Published var repairNote: Perm?
-
-    /// For snapshots: nothing is read from the system.
-    var live = true
 
     func refreshPermissions() {
         guard live else { return }
         var g: [Perm: Bool] = [:]
         for p in Perm.allCases { g[p] = p.granted }
-        granted = g
+        if g != granted { granted = g }
         whatsAppData = ReadOnlyDB(path: WhatsApp.databasePath) != nil
         mailspringData = ReadOnlyDB(path: Mailspring.databasePath) != nil
     }
@@ -143,183 +154,151 @@ struct SettingsView: View {
     @ObservedObject var m: SettingsModel
     let onLook: () -> Void
     var onSetup: () -> Void = {}
-    @Namespace var nav
     let tick = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        let t = hud.theme
-        HStack(spacing: 0) {
-            sidebar(t).frame(width: 214)
-            Rectangle().fill(J.hairline).frame(width: 1)
-            MaybeScroll(scrolls: m.live) {
-                VStack(alignment: .leading, spacing: 14) { page(t) }
-                    .padding(.horizontal, 36).padding(.top, 46).padding(.bottom, 36)
-                    .frame(maxWidth: 680, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .id(m.pane)
-                    .transition(.opacity.combined(with: .offset(y: 6)))
+        NavigationSplitView {
+            List(SettingsModel.Pane.allCases, selection: $m.pane) { p in
+                Label {
+                    Text(p.title)
+                } icon: {
+                    Image(systemName: p.symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 22, height: 22).background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(p.tint.gradient))
+                }
+                .tag(p)
             }
+            .navigationSplitViewColumnWidth(min: 190, ideal: 210)
+        } detail: {
+            Group {
+                switch m.pane ?? .general {
+                case .general: general
+                case .voice: voicePane
+                case .brain: brainPane
+                case .permissions: permissionsPane
+                case .voiceID: voiceIDPane
+                case .camera: cameraPane
+                case .messages: messagesPane
+                case .iphone: phonePane
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle((m.pane ?? .general).title)
         }
-        .background(ZStack { Backdrop(theme: t).equatable(); Color.black.opacity(0.35) }.ignoresSafeArea())
         .preferredColorScheme(.dark)
-        .animation(.easeOut(duration: 0.18), value: m.pane)
+        .tint(hud.theme.his)
         .onAppear { m.refreshPermissions() }
         .onReceive(tick) { _ in if m.pane == .permissions || m.pane == .messages { m.refreshPermissions() } }
     }
 
-    // MARK: sidebar
-
-    private func sidebar(_ t: Theme) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 10) {
-                CoreView(theme: t, phase: .idle, levels: { (0, 0) }, still: hud.still).frame(width: 30, height: 30)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("JARVIS").font(.system(size: 13, weight: .semibold)).tracking(2).foregroundStyle(J.ink(t))
-                    Text("Version \(AppInfo.version)").font(.system(size: 10.5)).foregroundStyle(J.mute(t))
-                }
-            }
-            .padding(.horizontal, 10).padding(.bottom, 18)
-            ForEach(SettingsModel.Pane.allCases) { p in
-                let on = p == m.pane
-                Button { m.pane = p } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: p.symbol).font(.system(size: 13)).frame(width: 18).foregroundStyle(on ? J.cta(t) : J.mute(t))
-                        Text(p.title).font(.system(size: 13, weight: on ? .semibold : .regular)).foregroundStyle(on ? J.ink(t) : J.body(t))
-                        Spacer()
-                        if p == .permissions, m.live, m.granted[.microphone] == false { Circle().fill(J.warn).frame(width: 6, height: 6) }
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background {
-                        if on { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(J.raise2).matchedGeometryEffect(id: "nav", in: nav) }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-            Spacer()
-            JButton(theme: t, title: "Run setup again", symbol: "sparkles", kind: .quiet) { onSetup() }.padding(.horizontal, 8)
-        }
-        .padding(.horizontal, 12).padding(.top, 44).padding(.bottom, 16)
-        .animation(J.spring, value: m.pane)
-    }
-
-    @ViewBuilder private func page(_ t: Theme) -> some View {
-        switch m.pane {
-        case .general: general(t)
-        case .voice: voicePage(t)
-        case .brain: brainPage(t)
-        case .look: lookPage(t)
-        case .permissions: permissionsPage(t)
-        case .voiceID: voiceIDPage(t)
-        case .camera: cameraPage(t)
-        case .messages: messagesPage(t)
-        case .iphone: phonePage(t)
-        }
-    }
-
-    private func toggle(_ b: Binding<Bool>, _ t: Theme) -> some View { JToggle(theme: t, isOn: b) }
-
-    private var addressOptions: [(String, String)] {
-        var o: [(String, String)] = [("Sir", "sir"), ("Ma'am", "ma'am")]
-        let n = m.name.trimmingCharacters(in: .whitespaces)
-        if !n.isEmpty { o.append((n, n)) }
-        if !o.contains(where: { $0.1 == m.address }) { o.append((m.address, m.address)) }
-        return o
-    }
-
     // MARK: general
 
-    @ViewBuilder private func general(_ t: Theme) -> some View {
-        JPageTitle(theme: t, title: "General", subtitle: "Who you are, your mornings, your home, and JARVIS himself.")
-        JGroupLabel(theme: t, text: "You")
-        JCard(theme: t) {
-            JRow(theme: t, title: "Your name", detail: "Optional; he'll use it now and then.") { JField(theme: t, placeholder: "Tony", text: $m.name).frame(width: 220) }
-            JDivider()
-            JRow(theme: t, title: "How he addresses you") {
-                JSegment(theme: t, options: addressOptions, selection: $m.address)
+    private var general: some View {
+        Form {
+            Section("You") {
+                TextField("Your name", text: $m.name, prompt: Text("Optional"))
+                Picker("JARVIS calls you", selection: $m.address) {
+                    Text("Sir").tag("sir")
+                    Text("Ma'am").tag("ma'am")
+                    let n = m.name.trimmingCharacters(in: .whitespaces)
+                    if !n.isEmpty { Text(n).tag(n) }
+                    if m.address != "sir" && m.address != "ma'am" && m.address != n { Text(m.address).tag(m.address) }
+                }
+                TextField("Home city", text: $m.city, prompt: Text("For the weather"))
             }
-            JDivider()
-            JRow(theme: t, title: "Home city", detail: "For the weather and the morning briefing.") { JField(theme: t, placeholder: "Kolkata", text: $m.city).frame(width: 220) }
-        }
-        JGroupLabel(theme: t, text: "Mornings")
-        JCard(theme: t) {
-            JRow(theme: t, title: "Morning briefing", detail: "The first time you're at the Mac between 05:00 and noon: weather, your day, what's unread and the headlines. Say “Good morning” any time.") {
-                toggle($m.briefing, t)
+            Section("Appearance") {
+                Picker("Light", selection: Binding(get: { hud.theme.id }, set: { hud.setTheme(Theme.named($0)); onLook() })) {
+                    ForEach(Theme.all) { t in
+                        Label { Text(t.name) } icon: { Circle().fill(t.his).frame(width: 10, height: 10) }.tag(t.id)
+                    }
+                }
+                Toggle("Show captions at the top of the screen while JARVIS is hidden", isOn: $m.popUp)
+                Toggle("Interface sounds", isOn: $m.sounds)
+                Toggle("Greet me when JARVIS starts", isOn: $m.greeting)
             }
-            HStack { Spacer(); JButton(theme: t, title: "Brief me now", symbol: "sunrise") { conductor.giveBriefing() } }
-        }
-        JGroupLabel(theme: t, text: "Home")
-        JCard(theme: t) {
-            JRow(theme: t, title: "Shortcuts folder", detail: "Make shortcuts with Home actions (“Lights Off”, “Good Night”) in this folder, then just ask.") {
-                JField(theme: t, placeholder: "Home", text: $m.homeFolder).frame(width: 160)
+            Section {
+                Toggle("Listen for “Jarvis”", isOn: Binding(get: { m.listening }, set: { m.listening = $0; conductor.setListening($0) }))
+                Toggle("Keyboard shortcuts: ⌥Space to talk, ⌥⌘Space to type", isOn: Binding(get: { m.hotkey }, set: { m.hotkey = $0; Settings.shared.hotkey = $0; onLook() }))
+            } header: { Text("Listening") }
+            Section {
+                Toggle("Morning briefing", isOn: $m.briefing)
+                Button("Brief me now") { conductor.giveBriefing() }
+            } header: { Text("Mornings") } footer: {
+                Text("The first time you're at the Mac between 05:00 and noon: the weather, your day, what's unread and the headlines. Say “Good morning” any time.")
             }
-        }
-        JGroupLabel(theme: t, text: "JARVIS")
-        JCard(theme: t) {
-            JRow(theme: t, title: "Open at login") {
-                toggle(Binding(get: { m.loginItem }, set: { on in
+            Section {
+                TextField("Shortcuts folder", text: $m.homeFolder)
+            } header: { Text("Home") } footer: {
+                Text("JARVIS runs the shortcuts in this Shortcuts folder by name, like “Living Room Lights Off”.")
+            }
+            Section("JARVIS") {
+                Toggle("Open at login", isOn: Binding(get: { m.loginItem }, set: { on in
                     do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
                     catch { Log.warn("app", "login item: \(error.localizedDescription)") }
                     m.loginItem = SMAppService.mainApp.status == .enabled
-                }), t)
-            }
-            JDivider()
-            JRow(theme: t, title: "Version \(AppInfo.version)", detail: "Build \(AppInfo.build)") {
-                JButton(theme: t, title: "Show the log", kind: .quiet) { NSWorkspace.shared.open(Log.file) }
+                }))
+                LabeledContent("Version", value: "\(AppInfo.version) (\(AppInfo.build))")
+                HStack {
+                    Button("Run setup again") { onSetup() }
+                    Button("Show the log") { NSWorkspace.shared.open(Log.file) }
+                }
             }
         }
     }
 
     // MARK: voice
 
-    @ViewBuilder private func voicePage(_ t: Theme) -> some View {
-        JPageTitle(theme: t, title: "Voice", subtitle: "How he sounds. He always listens on this Mac.")
-        JCard(theme: t) {
-            JRow(theme: t, title: "Voice", detail: m.mode == "gemini"
-                 ? "Gemini Live: a warm, human voice and quick back-and-forth. Falls back to on-device if it's unavailable."
-                 : "On-device: private and offline, Apple's best installed voice.") {
-                JSegment(theme: t, options: [("Natural", "gemini"), ("On-device", "local")], selection: $m.mode)
-            }
-        }
-        JGroupLabel(theme: t, text: "Natural voice · Gemini Live")
-        JCard(theme: t) {
-            if m.hasKey {
-                JRow(theme: t, title: "Gemini key", detail: "Saved in your Keychain.") {
-                    JButton(theme: t, title: "Remove", kind: .danger) { Settings.shared.setGeminiKey(nil); m.hasKey = false; m.geminiStatus = "" }
+    private var voicePane: some View {
+        Form {
+            Section {
+                Picker("Voice", selection: $m.mode) {
+                    Text("Natural (Gemini)").tag("gemini")
+                    Text("On-device").tag("local")
                 }
-            } else {
-                JRow(theme: t, title: "Gemini key", detail: "Free from Google AI Studio. On the free tier, Google may use conversations to improve its products.") {
-                    Link(destination: URL(string: "https://aistudio.google.com/apikey")!) {
-                        Label("Get a key", systemImage: "arrow.up.right").font(.system(size: 12, weight: .medium)).foregroundStyle(J.body(t))
+                .pickerStyle(.segmented)
+            } footer: {
+                Text(m.mode == "gemini"
+                     ? "Everything JARVIS says uses Gemini's natural voice. If it's unavailable, he uses the on-device voice until it's back."
+                     : "Private and offline: Apple's best voice installed on this Mac.")
+            }
+            Section {
+                if m.hasKey {
+                    LabeledContent("Gemini key") {
+                        HStack {
+                            Label("Saved in your Keychain", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                            Button("Remove") { Settings.shared.setGeminiKey(nil); m.hasKey = false; m.geminiStatus = "" }
+                        }
+                    }
+                } else {
+                    SecureField("Gemini key", text: $m.key, prompt: Text("Paste your key"))
+                    HStack {
+                        Button("Save Key") { Settings.shared.setGeminiKey(m.key); m.key = ""; m.hasKey = Settings.shared.geminiKey != nil }
+                            .disabled(m.key.trimmingCharacters(in: .whitespaces).count < 20)
+                        Spacer()
+                        Link("Get a free key", destination: URL(string: "https://aistudio.google.com/apikey")!)
                     }
                 }
-                HStack(spacing: 10) {
-                    JField(theme: t, placeholder: "Paste your Gemini API key", text: $m.key, secure: true, mono: true)
-                    JButton(theme: t, title: "Save", kind: .primary, disabled: m.key.trimmingCharacters(in: .whitespaces).count < 20) {
-                        Settings.shared.setGeminiKey(m.key); m.key = ""; m.hasKey = Settings.shared.geminiKey != nil
+                Picker("Gemini voice", selection: $m.voice) { ForEach(Live.voices, id: \.self) { Text($0).tag($0) } }
+                Picker("Accent", selection: $m.accent) {
+                    ForEach(["British", "Irish", "Scottish", "American", "Indian English"], id: \.self) { Text($0).tag($0) }
+                }
+                HStack {
+                    Button(m.testing ? "Listening…" : "Hear the natural voice") { testGemini() }.disabled(!m.hasKey || m.testing)
+                    Text(m.geminiStatus).foregroundStyle(.secondary).lineLimit(2)
+                }
+            } header: { Text("Natural voice") } footer: {
+                Text("On Google's free tier, conversations may be used to improve Google's products.")
+            }
+            Section {
+                Picker("Voice", selection: $m.localVoice) {
+                    Text("Best available").tag("")
+                    ForEach(LocalVoice.englishVoices(), id: \.identifier) { v in
+                        Text("\(v.name) (\(v.language))\(v.quality == .premium ? " · premium" : v.quality == .enhanced ? " · enhanced" : "")").tag(v.identifier)
                     }
                 }
+                Button("Hear the on-device voice") { conductor.voice.local.speak("Good evening, \(Settings.shared.address). All systems are ready.") }
+            } header: { Text("On-device voice") } footer: {
+                Text("Better voices: System Settings › Accessibility › Spoken Content › System Voice › Manage Voices.")
             }
-            JDivider()
-            JRow(theme: t, title: "Voice") { JSelect(theme: t, options: Live.voices.map { ($0, $0) }, selection: $m.voice, width: 160) }
-            JDivider()
-            JRow(theme: t, title: "Accent") {
-                JSelect(theme: t, options: ["British", "Irish", "Scottish", "American", "Indian English"].map { ($0, $0) }, selection: $m.accent, width: 160)
-            }
-            JDivider()
-            HStack(spacing: 12) {
-                JButton(theme: t, title: m.testing ? "Listening…" : "Hear Gemini", symbol: "play.fill", disabled: !m.hasKey || m.testing) { testGemini() }
-                Text(m.geminiStatus).font(.system(size: 11.5)).foregroundStyle(J.mute(t)).lineLimit(2)
-            }
-        }
-        JGroupLabel(theme: t, text: "On-device voice")
-        JCard(theme: t) {
-            JRow(theme: t, title: "Voice", detail: "Better voices: System Settings › Accessibility › Spoken Content › Manage Voices.") {
-                JSelect(theme: t, options: [("Best available", "")] + LocalVoice.englishVoices().map { v in
-                    ("\(v.name)\(v.quality == .premium ? " · premium" : v.quality == .enhanced ? " · enhanced" : "")", v.identifier)
-                }, selection: $m.localVoice, width: 200)
-            }
-            HStack { Spacer(); JButton(theme: t, title: "Hear it", symbol: "play.fill") { conductor.voice.speak("Good evening, \(Settings.shared.address). All systems are ready.") } }
         }
     }
 
@@ -335,27 +314,30 @@ struct SettingsView: View {
 
     // MARK: brain
 
-    @ViewBuilder private func brainPage(_ t: Theme) -> some View {
-        JPageTitle(theme: t, title: "Brain", subtitle: "Claude Code, on this Mac with your own Claude plan: answers, research, your files, and doing things for you.")
-        JCard(theme: t) {
-            JRow(theme: t, title: "Claude Code", detail: m.brainStatus.isEmpty ? "Checking…" : m.brainStatus) {
-                if let ok = m.brainOK { JStatus(theme: t, ok: ok, text: ok ? "Ready" : "Needs you") }
-            }
-            HStack(spacing: 10) {
-                JButton(theme: t, title: "Check", symbol: "arrow.clockwise") { checkBrain() }
-                JButton(theme: t, title: "Ask a test question", symbol: "bubble.left") { askBrain() }
-                Spacer()
-                if m.brainOK == false {
-                    JButton(theme: t, title: "Install in Terminal", kind: .primary) { Onboarding.terminal("curl -fsSL https://claude.ai/install.sh | bash") }
+    private var brainPane: some View {
+        Form {
+            Section {
+                LabeledContent("Claude Code") {
+                    HStack {
+                        if let ok = m.brainOK { Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(ok ? .green : .orange) }
+                        Text(m.brainStatus.isEmpty ? "Checking…" : m.brainStatus).foregroundStyle(.secondary)
+                    }
                 }
+                HStack {
+                    Button("Check") { checkBrain() }
+                    Button("Ask a test question") { askBrain() }
+                    if m.brainOK == false {
+                        Spacer()
+                        Button("Install in Terminal") { Onboarding.terminal("curl -fsSL https://claude.ai/install.sh | bash") }
+                        Button("Sign in in Terminal") { Onboarding.terminal("claude") }
+                    }
+                }
+            } footer: {
+                Text("JARVIS thinks with Claude Code on this Mac, using your own Claude plan: answers, research, your files, and doing things for you.")
             }
-        }
-        JGroupLabel(theme: t, text: "Advanced")
-        JCard(theme: t) {
-            JRow(theme: t, title: "Model", detail: "Blank uses Claude Code's default.") { JField(theme: t, placeholder: "Default", text: $m.brainModel, mono: true).frame(width: 200) }
-            JDivider()
-            JRow(theme: t, title: "Fresh conversation", detail: "He forgets this session's context; your saved memories stay.") {
-                JButton(theme: t, title: "Start fresh") { conductor.brain.forgetConversation() }
+            Section("Advanced") {
+                TextField("Model", text: $m.brainModel, prompt: Text("Claude Code's default"))
+                Button("Start a fresh conversation") { conductor.brain.forgetConversation() }
             }
         }
         .onAppear { if m.live { checkBrain() } }
@@ -367,8 +349,8 @@ struct SettingsView: View {
             let path = b.locate()
             let v = b.version()
             DispatchQueue.main.async {
-                if path != nil { m.brainStatus = v.map { "Version \($0.components(separatedBy: " ").first ?? $0), installed." } ?? "Installed, but it didn't answer."; m.brainOK = v != nil }
-                else { m.brainStatus = "Not installed yet. One command in Terminal, then sign in with your Claude account."; m.brainOK = false }
+                if path != nil { m.brainStatus = v.map { "Version \($0.components(separatedBy: " ").first ?? $0)" } ?? "Installed, but it didn't answer"; m.brainOK = v != nil }
+                else { m.brainStatus = "Not installed"; m.brainOK = false }
             }
         }
     }
@@ -376,79 +358,40 @@ struct SettingsView: View {
     private func askBrain() {
         m.brainStatus = "Asking…"
         conductor.brain.ask("Say hello in one short sentence.") { answer, isError in
-            m.brainStatus = (isError ? "Problem: " : "“") + answer + (isError ? "" : "”")
+            m.brainStatus = isError ? answer : "“\(answer)”"
             m.brainOK = !isError
-        }
-    }
-
-    // MARK: look
-
-    @ViewBuilder private func lookPage(_ t: Theme) -> some View {
-        JPageTitle(theme: t, title: "Look", subtitle: "Five designs, each with its own core and sounds. Every window follows the one you choose.")
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 116), spacing: 12)], spacing: 12) {
-            ForEach(Theme.all) { th in
-                let on = th.id == t.id
-                Button { hud.setTheme(th); onLook() } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        CoreView(theme: th, phase: on ? .speaking : .idle, levels: { (0.35, 0.5) }, still: hud.still).frame(height: 84).frame(maxWidth: .infinity)
-                        Text(th.name).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(th.text)
-                        Text(th.blurb).font(.system(size: 10)).foregroundStyle(th.dim).lineLimit(2)
-                    }
-                    .padding(11)
-                    .background(Backdrop(theme: th).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(on ? J.cta(th) : J.hairline, lineWidth: on ? 2 : 1))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        JGroupLabel(theme: t, text: "Behaviour")
-        JCard(theme: t) {
-            JRow(theme: t, title: "Pop up when you say “Jarvis”", detail: "The mini panel appears while he listens and speaks.") { toggle($m.popUp, t) }
-            JDivider()
-            JRow(theme: t, title: "Talk shortcut", detail: "Talk, stop him mid-sentence, or end a conversation.") {
-                HStack(spacing: 10) {
-                    Keycap(theme: t, keys: "⌥ Space")
-                    toggle(Binding(get: { m.hotkey }, set: { m.hotkey = $0; Settings.shared.hotkey = $0; onLook() }), t)
-                }
-            }
-            JDivider()
-            JRow(theme: t, title: "Interface sounds", detail: "Short, quiet sounds in the theme's own family. Timers always sound.") { toggle($m.sounds, t) }
-            JDivider()
-            JRow(theme: t, title: "Start-up sequence and greeting") { toggle($m.boot, t) }
         }
     }
 
     // MARK: permissions
 
-    @ViewBuilder private func permissionsPage(_ t: Theme) -> some View {
-        JPageTitle(theme: t, title: "Permissions", subtitle: "Each is used only for what it says. macOS asks once; after that, change them here or in System Settings.")
-        ForEach(Perm.Group.allCases, id: \.rawValue) { g in
-            JGroupLabel(theme: t, text: g.rawValue)
-            JCard(theme: t) {
-                let items = Perm.allCases.filter { $0.group == g }
-                ForEach(Array(items.enumerated()), id: \.offset) { i, p in
-                    if i > 0 { JDivider() }
-                    JRow(theme: t, title: p.title, detail: p.why, symbol: p.symbol) {
-                        if m.granted[p] == true { JStatus(theme: t, ok: true, text: "Allowed") }
-                        else {
-                            HStack(spacing: 6) {
-                                if p.repairable { JButton(theme: t, title: "Repair", kind: .quiet) { p.repair(); m.repairNote = p } }
-                                JButton(theme: t, title: m.live && !p.askable ? "Open Settings" : "Allow", kind: p.group == .essential ? .primary : .secondary) { request(p) }
+    private var permissionsPane: some View {
+        Form {
+            ForEach(Perm.Group.allCases, id: \.rawValue) { g in
+                Section(g.rawValue) {
+                    ForEach(Perm.allCases.filter { $0.group == g }) { p in
+                        LabeledContent {
+                            if m.granted[p] == true {
+                                Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green).labelStyle(.titleAndIcon)
+                            } else {
+                                HStack {
+                                    if p.repairable {
+                                        Button("Repair") { p.repair() }.help("If the switch in System Settings won't stay on: clear JARVIS's entry and ask again")
+                                    }
+                                    Button(m.live && !p.askable ? "Open Settings" : "Allow") { request(p) }
+                                }
                             }
+                        } label: {
+                            Label { VStack(alignment: .leading, spacing: 2) { Text(p.title); Text(p.why).font(.caption).foregroundStyle(.secondary) } }
+                                icon: { Image(systemName: p.symbol) }
                         }
                     }
                 }
             }
-        }
-        if let p = m.repairNote, m.granted[p] != true {
-            JCard(theme: t) {
-                JRow(theme: t, title: "Now turn JARVIS on", detail: "In the System Settings window: switch JARVIS on under \(p.title). If he isn't listed, click + and choose JARVIS in Applications. This page updates by itself.", symbol: "arrow.turn.down.right") { EmptyView() }
-            }
-        }
-        JGroupLabel(theme: t, text: "Automation")
-        JCard(theme: t) {
-            JRow(theme: t, title: "Controlling other apps", detail: "macOS asks the first time he controls Music, Messages or System Events. If you said no, turn JARVIS on under Automation.", symbol: "gearshape.2") {
-                JButton(theme: t, title: "Open Settings") { openPrivacy("Privacy_Automation") }
+            Section {
+                LabeledContent("Controlling other apps") { Button("Open Settings") { openPrivacy("Privacy_Automation") } }
+            } header: { Text("Automation") } footer: {
+                Text("macOS asks the first time JARVIS controls Music, Messages or System Events. If you said no, turn JARVIS on under Automation.")
             }
         }
     }
@@ -458,11 +401,11 @@ struct SettingsView: View {
         guard p.askable else { p.openSettings(); return }
         switch p {
         case .microphone: AudioEngine.requestMic { ok in refresh(); if ok { conductor.beginHearing() } }
-        case .speech: SFSpeechRecognizerShim.request(refresh)
+        case .speech: SFSpeechRecognizer.requestAuthorization { _ in refresh() }
         case .calendars: Task { try? await conductor.tools.calendarAccess(); refresh() }
         case .reminders: Task { try? await conductor.tools.remindersAccess(); refresh() }
         case .contacts: Task { _ = await conductor.tools.contactsAccess(); refresh() }
-        // macOS shows its own prompt only the first time; open the right page every time so Allow always does something
+        // macOS shows its own prompt only the first time; open the right page every time
         case .accessibility: Accessibility.ask(); refresh(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { p.openSettings() }
         case .screen: ScreenReader.ask(); refresh(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { p.openSettings() }
         case .camera: AVCaptureDevice.requestAccess(for: .video) { _ in refresh() }
@@ -476,52 +419,42 @@ struct SettingsView: View {
 
     // MARK: Voice ID
 
-    @ViewBuilder private func voiceIDPage(_ t: Theme) -> some View {
-        JPageTitle(theme: t, title: "Voice ID", subtitle: "Teach him your voice and he'll ignore “Jarvis” from the TV or anyone else. Learnt and kept on this Mac only.")
-        if m.enrolStep >= 0 {
-            JCard(theme: t, padding: 24) {
-                HStack {
-                    Text("Sentence \(m.enrolStep + 1) of \(VoiceID.sentences.count)").font(.system(size: 11, weight: .semibold)).tracking(1.2).foregroundStyle(J.mute(t))
-                    Spacer()
-                    HStack(spacing: 4) {
-                        ForEach(0..<VoiceID.sentences.count, id: \.self) { i in
-                            Capsule().fill(i < m.enrolStep ? J.cta(t) : (i == m.enrolStep ? J.cta(t).opacity(0.6) : J.raise2)).frame(width: 16, height: 3)
+    private var voiceIDPane: some View {
+        Form {
+            Section {
+                if m.enrolStep >= 0 {
+                    Text("Sentence \(m.enrolStep + 1) of \(VoiceID.sentences.count). Read it aloud at your normal distance from the Mac:").foregroundStyle(.secondary)
+                    Text("“\(VoiceID.sentences[m.enrolStep])”").font(.title3)
+                    HStack {
+                        Button(m.recordingNow ? "Listening…" : "Record") { recordSentence() }.disabled(m.recordingNow).buttonStyle(.borderedProminent)
+                        Button("Cancel") { m.enrolStep = -1; m.recordings = []; conductor.enrolling = false }
+                    }
+                } else {
+                    LabeledContent("Your voice", value: m.voiceIDStatus)
+                    HStack {
+                        Button(VoiceID.shared.enrolled ? "Teach again" : "Teach JARVIS my voice") { m.recordings = []; m.enrolStep = 0; conductor.enrolling = true }
+                        if VoiceID.shared.enrolled {
+                            Button("Test it") { testVoice() }.disabled(m.recordingNow)
+                            Button("Forget my voice", role: .destructive) { VoiceID.shared.forget(); m.voiceIDOn = false; m.voiceIDStatus = "Forgotten." }
                         }
                     }
                 }
-                Text("“\(VoiceID.sentences[m.enrolStep])”").font(Ob.heading(t, 22)).foregroundStyle(J.ink(t)).fixedSize(horizontal: false, vertical: true)
-                Text("Read it aloud at your normal distance from the Mac.").font(.system(size: 12)).foregroundStyle(J.mute(t))
-                HStack(spacing: 10) {
-                    JButton(theme: t, title: m.recordingNow ? "Listening…" : "Record", symbol: "mic.fill", kind: .primary, disabled: m.recordingNow) { recordSentence() }
-                    JButton(theme: t, title: "Cancel", kind: .quiet) { m.enrolStep = -1; m.recordings = []; conductor.enrolling = false }
-                }
+            } footer: {
+                Text("Teach JARVIS your voice and he'll ignore “Jarvis” from the TV or anyone else. Learnt and kept on this Mac only.")
             }
-        } else {
-            JCard(theme: t) {
-                JRow(theme: t, title: "Your voice", detail: m.voiceIDStatus, symbol: "person.wave.2") {
-                    if VoiceID.shared.enrolled { JStatus(theme: t, ok: true, text: "Learnt") }
-                }
-                HStack(spacing: 10) {
-                    JButton(theme: t, title: VoiceID.shared.enrolled ? "Teach again" : "Teach JARVIS my voice", symbol: "mic", kind: VoiceID.shared.enrolled ? .secondary : .primary) {
-                        m.recordings = []; m.enrolStep = 0; conductor.enrolling = true
+            if VoiceID.shared.enrolled && m.enrolStep < 0 {
+                Section {
+                    Toggle("Answer only my voice", isOn: $m.voiceIDOn)
+                    Picker("How strict", selection: $m.strictness) {
+                        Text("Relaxed").tag("relaxed"); Text("Normal").tag("normal"); Text("Strict").tag("strict")
                     }
-                    if VoiceID.shared.enrolled {
-                        JButton(theme: t, title: "Test it", disabled: m.recordingNow) { testVoice() }
-                        Spacer()
-                        JButton(theme: t, title: "Forget my voice", kind: .danger) { VoiceID.shared.forget(); m.voiceIDOn = false; m.voiceIDStatus = "Forgotten." }
-                    }
-                }
-            }
-            if VoiceID.shared.enrolled {
-                JCard(theme: t) {
-                    JRow(theme: t, title: "Answer only my voice") { toggle($m.voiceIDOn, t) }
-                    JDivider()
-                    JRow(theme: t, title: "How strict", detail: "If he sometimes ignores you, choose Relaxed. If others still wake him, choose Strict.") {
-                        JSegment(theme: t, options: [("Relaxed", "relaxed"), ("Normal", "normal"), ("Strict", "strict")], selection: $m.strictness)
-                    }
+                    .pickerStyle(.segmented)
+                } footer: {
+                    Text("If he sometimes ignores you, choose Relaxed. If others still wake him, choose Strict.")
                 }
             }
         }
+        .onDisappear { if m.enrolStep >= 0 { m.enrolStep = -1; conductor.enrolling = false } }
     }
 
     private func recordSentence() {
@@ -538,7 +471,7 @@ struct SettingsView: View {
                 conductor.enrolling = false
                 if VoiceID.shared.learn(m.recordings) {
                     m.voiceIDOn = true
-                    m.voiceIDStatus = "Learnt. He now answers only your voice."
+                    m.voiceIDStatus = "Learnt. JARVIS now answers only your voice."
                     conductor.audio.cue(.confirm)
                 } else {
                     m.voiceIDStatus = "There wasn't enough clear speech in those; try again somewhere quieter."
@@ -569,158 +502,144 @@ struct SettingsView: View {
 
     // MARK: camera
 
-    @ViewBuilder private func cameraPage(_ t: Theme) -> some View {
-        JPageTitle(theme: t, title: "Camera", subtitle: "Off unless you switch it on. Frames are looked at on this Mac a few times a second and never kept or sent anywhere.")
-        JCard(theme: t) {
-            JRow(theme: t, title: "Use the camera", detail: "The camera light stays on while it's in use.", symbol: "camera") {
-                toggle(Binding(get: { m.camera }, set: { on in
+    private var cameraPane: some View {
+        Form {
+            Section {
+                Toggle("Use the camera", isOn: Binding(get: { m.camera }, set: { on in
                     m.camera = on; Settings.shared.camera = on
                     if on { Camera.shared.start() } else { Camera.shared.stop() }
-                }), t)
+                }))
+                if let p = Camera.shared.problem, m.live { Label(p, systemImage: "exclamationmark.circle").foregroundStyle(.orange) }
+            } footer: {
+                Text("Off unless you switch it on. Frames are looked at on this Mac a few times a second and never kept or sent anywhere. The camera light stays on while it's in use.")
             }
-            if let p = Camera.shared.problem, m.live { JStatus(theme: t, ok: false, text: p) }
-        }
-        if m.camera {
-            JCard(theme: t) {
-                JRow(theme: t, title: "Presence", detail: "He notices when you sit down; the first time each morning, that's when he gives the briefing.", symbol: "figure.seated.side") { EmptyView() }
-                JDivider()
-                JRow(theme: t, title: "Recognise me", detail: m.faceStatus, symbol: "faceid") {
-                    HStack(spacing: 8) {
-                        JButton(theme: t, title: Camera.shared.knowsOwner ? "Learn again" : "Learn my face") {
+            if m.camera {
+                Section {
+                    LabeledContent("Your face", value: m.faceStatus)
+                    HStack {
+                        Button(Camera.shared.knowsOwner ? "Learn my face again" : "Learn my face") {
                             m.faceStatus = "Look at the camera for a few seconds…"
-                            Camera.shared.learnOwner { ok in m.faceStatus = ok ? "Learnt. I know your face." : "I couldn't see your face clearly; try again facing the camera in good light." }
+                            Camera.shared.learnOwner { ok in m.faceStatus = ok ? "Learnt. JARVIS knows your face." : "I couldn't see your face clearly; try again facing the camera in good light." }
                         }
-                        if Camera.shared.knowsOwner { JButton(theme: t, title: "Forget", kind: .danger) { Camera.shared.forgetOwner(); m.faceStatus = "Forgotten." } }
+                        if Camera.shared.knowsOwner { Button("Forget my face", role: .destructive) { Camera.shared.forgetOwner(); m.faceStatus = "Forgotten." } }
                     }
+                    Toggle("Answer only when I'm at the Mac", isOn: $m.cameraOnlyOwner).disabled(!Camera.shared.knowsOwner)
+                } header: { Text("Recognise me") } footer: {
+                    Text("He also notices when you sit down: the first time each morning, that's when he gives the briefing.")
                 }
-                JDivider()
-                JRow(theme: t, title: "Answer only when I'm at the Mac") { toggle($m.cameraOnlyOwner, t).disabled(!Camera.shared.knowsOwner).opacity(Camera.shared.knowsOwner ? 1 : 0.4) }
-                JDivider()
-                JRow(theme: t, title: "Hand gestures", detail: "✋ Open palm: stop talking.  👍 Yes.  👎 No.  Hold for half a second.", symbol: "hand.raised") { toggle($m.cameraGestures, t) }
+                Section {
+                    Toggle("Hand gestures", isOn: $m.cameraGestures)
+                } footer: {
+                    Text("✋ Open palm: stop talking.   👍 Yes.   👎 No.   Hold for half a second.")
+                }
             }
         }
     }
 
-    // MARK: messages
+    // MARK: messages and mail
 
-    @ViewBuilder private func messagesPage(_ t: Theme) -> some View {
-        JPageTitle(theme: t, title: "Messages", subtitle: "iMessage, WhatsApp and email. He reads what's unread and sends only after you say yes.")
-        JGroupLabel(theme: t, text: "Email")
-        JCard(theme: t) {
-            JRow(theme: t, title: "Email account") {
-                JSegment(theme: t, options: [("None", ""), ("Gmail", "gmail"), ("Mailspring", "mailspring")], selection: $m.emailProvider)
-            }
-            if m.emailProvider == "gmail" {
-                JDivider()
-                Text("Uses your own free Google Cloud credentials (a “Desktop app” OAuth client). The setup guide walks through it in about five minutes.")
-                    .font(.system(size: 11.5)).foregroundStyle(J.mute(t))
-                JField(theme: t, placeholder: "Client ID", text: $m.gmailId, mono: true)
-                JField(theme: t, placeholder: Gmail.shared.clientSecret.isEmpty ? "Client secret" : "Client secret (saved)", text: $m.gmailSecret, secure: true, mono: true)
-                HStack(spacing: 10) {
-                    JButton(theme: t, title: "Save", disabled: m.gmailId.trimmingCharacters(in: .whitespaces).isEmpty) {
-                        Gmail.shared.saveCredentials(id: m.gmailId, secret: m.gmailSecret.isEmpty ? Gmail.shared.clientSecret : m.gmailSecret)
-                        m.gmailSecret = ""; m.gmailStatus = "Saved. Now sign in."
-                    }
-                    JButton(theme: t, title: m.signingIn ? "Waiting for the browser…" : "Sign in with Google", kind: .primary, disabled: m.signingIn || Gmail.shared.clientId.isEmpty) {
-                        m.signingIn = true; m.gmailStatus = "Finish signing in in your browser."
-                        Task {
-                            do { let who = try await Gmail.shared.signIn(); await MainActor.run { m.gmailStatus = "Signed in as \(who)."; m.signingIn = false } }
-                            catch { await MainActor.run { m.gmailStatus = error.localizedDescription; m.signingIn = false } }
+    private var messagesPane: some View {
+        Form {
+            Section {
+                Picker("Email", selection: $m.emailProvider) {
+                    Text("Not set up").tag("")
+                    Text("Gmail").tag("gmail")
+                    Text("Mailspring").tag("mailspring")
+                }
+                if m.emailProvider == "gmail" {
+                    TextField("Client ID", text: $m.gmailId)
+                    SecureField("Client secret", text: $m.gmailSecret, prompt: Text(Gmail.shared.clientSecret.isEmpty ? "Client secret" : "Saved"))
+                    HStack {
+                        Button("Save") {
+                            Gmail.shared.saveCredentials(id: m.gmailId, secret: m.gmailSecret.isEmpty ? Gmail.shared.clientSecret : m.gmailSecret)
+                            m.gmailSecret = ""; m.gmailStatus = "Saved. Now sign in."
                         }
+                        .disabled(m.gmailId.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Button(m.signingIn ? "Waiting for the browser…" : "Sign in with Google") {
+                            m.signingIn = true; m.gmailStatus = "Finish signing in in your browser."
+                            Task {
+                                do { let who = try await Gmail.shared.signIn(); await MainActor.run { m.gmailStatus = "Signed in as \(who)."; m.signingIn = false } }
+                                catch { await MainActor.run { m.gmailStatus = error.localizedDescription; m.signingIn = false } }
+                            }
+                        }
+                        .disabled(m.signingIn || Gmail.shared.clientId.isEmpty)
+                        if Gmail.shared.signedIn { Button("Sign out") { Gmail.shared.signOut(); m.gmailStatus = "Signed out." } }
                     }
-                    if Gmail.shared.signedIn { JButton(theme: t, title: "Sign out", kind: .quiet) { Gmail.shared.signOut(); m.gmailStatus = "Signed out." } }
+                    LabeledContent("Status", value: m.gmailStatus)
+                    Link("Open the Google Cloud console", destination: URL(string: "https://console.cloud.google.com/auth/clients")!)
                 }
-                HStack {
-                    Text(m.gmailStatus).font(.system(size: 11.5)).foregroundStyle(J.mute(t))
-                    Spacer()
-                    Link(destination: URL(string: "https://console.cloud.google.com/auth/clients")!) {
-                        Label("Google Cloud console", systemImage: "arrow.up.right").font(.system(size: 11.5, weight: .medium)).foregroundStyle(J.body(t))
-                    }
+                if m.emailProvider == "mailspring" {
+                    status(Mailspring.installed, Mailspring.installed ? "Mailspring is installed" : "Mailspring isn't installed")
+                    status(m.mailspringData, m.mailspringData ? "JARVIS can read your Mailspring mail" : "Needs Full Disk Access to read your mail")
                 }
+            } header: { Text("Email") } footer: {
+                if m.emailProvider == "gmail" { Text("Gmail uses your own free Google Cloud credentials: a “Desktop app” OAuth client.") }
             }
-            if m.emailProvider == "mailspring" {
-                JDivider()
-                JStatus(theme: t, ok: Mailspring.installed, text: Mailspring.installed ? "Mailspring is installed." : "Mailspring isn't installed.")
-                JStatus(theme: t, ok: m.mailspringData, text: m.mailspringData ? "He can read your Mailspring mail." : "Needs Full Disk Access to read your mail.")
-                Text("He opens a ready draft and, with Accessibility allowed, presses Send for you, then checks it went.").font(.system(size: 11.5)).foregroundStyle(J.mute(t))
+            Section("WhatsApp") {
+                status(WhatsApp.installed, WhatsApp.installed ? "WhatsApp for Mac is installed" : "Install WhatsApp from the Mac App Store and sign in")
+                status(m.whatsAppData, m.whatsAppData ? "JARVIS can read your WhatsApp messages" : "Needs Full Disk Access to read WhatsApp")
+                status(m.granted[.accessibility] == true, m.granted[.accessibility] == true ? "JARVIS can press Send for you" : "Needs Accessibility to send for you")
+            }
+            Section("iMessage and texts") {
+                status(m.granted[.files] == true, m.granted[.files] == true ? "JARVIS can read your messages" : "Needs Full Disk Access to read messages")
+                if m.granted[.files] != true { Button("Open Full Disk Access") { Perm.files.openSettings() } }
             }
         }
-        JGroupLabel(theme: t, text: "WhatsApp")
-        JCard(theme: t) {
-            JStatus(theme: t, ok: WhatsApp.installed, text: WhatsApp.installed ? "WhatsApp for Mac is installed." : "Install WhatsApp from the Mac App Store and sign in.")
-            JStatus(theme: t, ok: m.whatsAppData, text: m.whatsAppData ? "He can read your WhatsApp messages." : "Needs Full Disk Access to read WhatsApp.")
-            JStatus(theme: t, ok: m.granted[.accessibility] == true, text: m.granted[.accessibility] == true ? "He can press Send in WhatsApp." : "Needs Accessibility to send for you.")
-        }
-        JGroupLabel(theme: t, text: "iMessage and texts")
-        JCard(theme: t) {
-            JStatus(theme: t, ok: m.granted[.files] == true, text: m.granted[.files] == true ? "He can read your messages." : "Needs Full Disk Access to read messages.")
-            if m.granted[.files] != true { HStack { Spacer(); JButton(theme: t, title: "Open Full Disk Access") { Perm.files.openSettings() } } }
-        }
+    }
+
+    private func status(_ ok: Bool, _ text: String) -> some View {
+        Label(text, systemImage: ok ? "checkmark.circle.fill" : "exclamationmark.circle").foregroundStyle(ok ? Color.green : Color.orange)
     }
 
     // MARK: iPhone
 
-    @ViewBuilder private func phonePage(_ t: Theme) -> some View {
+    private var phonePane: some View {
         let addrs = m.live ? Companion.addresses() : (local: ["192.168.1.20"], tailscale: [String]())
         let hosts = addrs.tailscale + addrs.local
         let host = hosts.contains(m.companionHost) ? m.companionHost : (hosts.first ?? "")
-        JPageTitle(theme: t, title: "iPhone", subtitle: "A small JARVIS app for your phone, served by this Mac. Type or dictate; the answer appears there.")
-        JCard(theme: t) {
-            JRow(theme: t, title: "Let my iPhone talk to JARVIS", detail: "Only a phone that scanned this code can use it.", symbol: "iphone") {
-                toggle(Binding(get: { m.companion }, set: { on in
+        return Form {
+            Section {
+                Toggle("Let my iPhone talk to JARVIS", isOn: Binding(get: { m.companion }, set: { on in
                     m.companion = on; Settings.shared.companion = on
                     if on {
                         do { try Companion.shared.start(); m.companionStatus = "" }
                         catch { m.companionStatus = error.localizedDescription; m.companion = false; Settings.shared.companion = false }
                     } else { Companion.shared.stop() }
-                }), t)
+                }))
+                if !m.companionStatus.isEmpty { Label(m.companionStatus, systemImage: "exclamationmark.circle").foregroundStyle(.orange) }
+            } footer: {
+                Text("A small JARVIS app for your phone, served by this Mac: type or dictate, and the answer appears there. Only a phone that scanned the code can use it.")
             }
-            if !m.companionStatus.isEmpty { JStatus(theme: t, ok: false, text: m.companionStatus) }
-        }
-        if m.companion {
-            JCard(theme: t, padding: 22) {
-                if hosts.isEmpty {
-                    JStatus(theme: t, ok: false, text: "This Mac isn't on a network right now.")
-                } else {
-                    if hosts.count > 1 {
-                        JRow(theme: t, title: "Address") {
-                            JSelect(theme: t, options: hosts.map { ($0.hasPrefix("100.") ? "\($0) · Tailscale, anywhere" : "\($0) · home Wi-Fi", $0) },
-                                    selection: Binding(get: { host }, set: { m.companionHost = $0 }), width: 250)
+            if m.companion {
+                Section("Pair your iPhone") {
+                    if hosts.isEmpty {
+                        Label("This Mac isn't on a network right now.", systemImage: "wifi.slash").foregroundStyle(.orange)
+                    } else {
+                        if hosts.count > 1 {
+                            Picker("Address", selection: Binding(get: { host }, set: { m.companionHost = $0 })) {
+                                ForEach(hosts, id: \.self) { h in Text(h.hasPrefix("100.") ? "\(h) (Tailscale: works anywhere)" : "\(h) (home Wi-Fi)").tag(h) }
+                            }
                         }
-                    }
-                    let url = m.pairing >= 0 ? Companion.shared.url(host: host) : ""
-                    HStack(alignment: .top, spacing: 22) {
-                        if let img = Companion.qr(url) {
-                            Image(nsImage: img).interpolation(.none).resizable().frame(width: 168, height: 168)
-                                .padding(10).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white))
+                        let url = m.pairing >= 0 ? Companion.shared.url(host: host) : ""
+                        HStack(alignment: .top, spacing: 20) {
+                            if let img = Companion.qr(url) {
+                                Image(nsImage: img).interpolation(.none).resizable().frame(width: 170, height: 170)
+                                    .padding(10).background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white))
+                            }
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("1. Point your iPhone's Camera at the code.")
+                                Text("2. Open the link in Safari.")
+                                Text("3. Share › Add to Home Screen.")
+                                Text(host.hasPrefix("100.") ? "With Tailscale on both, it works anywhere." : "Same Wi-Fi needed. Install Tailscale on both to use it anywhere.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Button("New pairing code") { Companion.shared.newToken(); m.pairing += 1 }
+                            }
                         }
-                        VStack(alignment: .leading, spacing: 12) {
-                            step(t, 1, "Point your iPhone's Camera at the code.")
-                            step(t, 2, "Open the link in Safari.")
-                            step(t, 3, "Share › Add to Home Screen.")
-                            Text(host.hasPrefix("100.") ? "With Tailscale on both, it works from anywhere." : "Same Wi-Fi needed. Install Tailscale on both to use it anywhere.")
-                                .font(.system(size: 11.5)).foregroundStyle(J.mute(t))
-                            JButton(theme: t, title: "New pairing code", symbol: "arrow.triangle.2.circlepath", kind: .quiet) { Companion.shared.newToken(); m.pairing += 1 }
-                        }
+                        .padding(.vertical, 6)
                     }
                 }
             }
         }
-    }
-
-    private func step(_ t: Theme, _ n: Int, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("\(n)").font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(.black.opacity(0.85))
-                .frame(width: 18, height: 18).background(Circle().fill(J.cta(t)))
-            Text(text).font(.system(size: 13)).foregroundStyle(J.ink(t))
-        }
-    }
-}
-
-/// Speech-recognition permission, asked through the Speech framework.
-enum SFSpeechRecognizerShim {
-    static func request(_ done: @escaping () -> Void) {
-        SFSpeechRecognizer.requestAuthorization { _ in done() }
     }
 }
 

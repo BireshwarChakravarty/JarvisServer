@@ -1,126 +1,118 @@
 import SwiftUI
 
-/// The look of the HUD. Every theme is dark, and each has its own design language: tiles, type,
-/// numerals, backdrop and core, not just colours.
+/// JARVIS's look. One layout and one humane type system; a theme only changes the light:
+/// the colour of his core, his words, yours, and the ambient glow for each state.
+/// Colour has meaning: `his` is JARVIS, `you` is you and anything that needs you, `alert` is a fault.
 struct Theme: Identifiable, Equatable {
-    enum Style { case dotMatrix, stark, glass, hologram, chronograph }
-
     let id: String
     let name: String
     let blurb: String
-    let style: Style
-    let background: Color
-    let tile: Color              // the usual tile
-    let tileAlt: Color           // the feature tiles (light in Dot Matrix)
-    let altInk: Color            // text on a feature tile
-    let line: Color              // hairlines
-    let primary: Color           // the core and key figures
-    let accent: Color            // the one colour that means "live"
-    let text: Color
-    let dim: Color               // labels and secondary text
-    let radius: CGFloat
-    let design: Font.Design      // body type
-    let numerals: Font.Design    // big figures
-    let numeralWeight: Font.Weight
-    let tracking: CGFloat        // label letter-spacing
+    let ink: Color              // the background
+    let his: Color              // JARVIS: his words, his voice ring
+    let you: Color              // you: your words, "now", timers, anything that needs your answer
+    let alert: Color            // something's wrong
+    let coreHot: Color          // the centre of the core
+    let coreBody: Color         // its body
+    let coreHalo: Color         // the glow around it
+    let calm: Color             // ambient light at rest
+    let thinking: Color         // ambient light while he works
 
     static func == (a: Theme, b: Theme) -> Bool { a.id == b.id }
 
-    func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight, design: design)
+    /// Text, at three strengths.
+    var text: Color { Color.white.opacity(0.94) }
+    var soft: Color { Color.white.opacity(0.62) }
+    var faint: Color { Color.white.opacity(0.36) }
+
+    /// The ambient light for a state.
+    func ambient(_ p: CorePhase) -> Color {
+        switch p {
+        case .idle: return calm
+        case .listening: return you
+        case .thinking: return thinking
+        case .speaking: return his
+        case .problem: return alert
+        case .off: return Color(white: 0.45)
+        }
     }
 
-    func numeral(_ size: CGFloat) -> Font {
-        .system(size: size, weight: numeralWeight, design: numerals)
+    /// The core's colours for a state (hot centre, body, halo).
+    func core(_ p: CorePhase) -> (Color, Color, Color) {
+        switch p {
+        case .listening: return (.white, you, you.opacity(0.55))
+        case .thinking: return (coreHot, thinking, thinking.opacity(0.6))
+        case .problem: return (.white, alert, alert.opacity(0.5))
+        case .off: return (Color(white: 0.75), Color(white: 0.35), Color(white: 0.3).opacity(0.4))
+        default: return (coreHot, coreBody, coreHalo)
+        }
     }
 
-    func label(_ s: String) -> String { s.uppercased() }
+    /// The classic: ice-blue light, gold for you.
+    static let arc = Theme(
+        id: "arc", name: "Arc Reactor", blurb: "Ice-blue light; gold for you",
+        ink: Color(red: 0.016, green: 0.024, blue: 0.039),
+        his: Color(red: 0.56, green: 0.93, blue: 1.0),
+        you: Color(red: 1.0, green: 0.77, blue: 0.42),
+        alert: Color(red: 1.0, green: 0.42, blue: 0.42),
+        coreHot: Color(red: 0.92, green: 0.99, blue: 1.0),
+        coreBody: Color(red: 0.30, green: 0.78, blue: 1.0),
+        coreHalo: Color(red: 0.20, green: 0.55, blue: 1.0).opacity(0.55),
+        calm: Color(red: 0.16, green: 0.32, blue: 0.75),
+        thinking: Color(red: 0.50, green: 0.40, blue: 1.0))
 
-    /// Light tiles exist only in Dot Matrix; elsewhere the feature tile is a richer dark.
-    var hasLightTiles: Bool { style == .dotMatrix }
+    /// Hot-rod red and gold.
+    static let stark = Theme(
+        id: "stark", name: "Stark", blurb: "Hot-rod red and gold",
+        ink: Color(red: 0.035, green: 0.016, blue: 0.02),
+        his: Color(red: 1.0, green: 0.80, blue: 0.55),
+        you: Color(red: 1.0, green: 0.86, blue: 0.62),
+        alert: Color(red: 1.0, green: 0.42, blue: 0.42),
+        coreHot: Color(red: 1.0, green: 0.96, blue: 0.90),
+        coreBody: Color(red: 0.95, green: 0.25, blue: 0.22),
+        coreHalo: Color(red: 0.85, green: 0.15, blue: 0.12).opacity(0.55),
+        calm: Color(red: 0.55, green: 0.10, blue: 0.10),
+        thinking: Color(red: 0.95, green: 0.55, blue: 0.20))
 
-    // MARK: the five themes
+    /// Soft violet and teal light, like glass.
+    static let glass = Theme(
+        id: "glass", name: "Liquid Glass", blurb: "Violet and teal, soft as glass",
+        ink: Color(red: 0.027, green: 0.024, blue: 0.055),
+        his: Color(red: 0.72, green: 0.80, blue: 1.0),
+        you: Color(red: 0.55, green: 1.0, blue: 0.85),
+        alert: Color(red: 1.0, green: 0.48, blue: 0.55),
+        coreHot: .white,
+        coreBody: Color(red: 0.60, green: 0.45, blue: 1.0),
+        coreHalo: Color(red: 0.25, green: 0.80, blue: 0.95).opacity(0.5),
+        calm: Color(red: 0.38, green: 0.25, blue: 0.80),
+        thinking: Color(red: 0.95, green: 0.45, blue: 0.80))
 
-    /// Black glass, white LEDs, a single red signal. Tiles in charcoal and paper white.
+    /// Black, white and one red signal.
     static let dotMatrix = Theme(
         id: "dotmatrix", name: "Dot Matrix", blurb: "Black, white and one red signal",
-        style: .dotMatrix,
-        background: Color(white: 0.0),
-        tile: Color(white: 0.085),
-        tileAlt: Color(white: 0.925),
-        altInk: Color(white: 0.06),
-        line: Color(white: 1, opacity: 0.06),
-        primary: Color(white: 0.97),
-        accent: Color(red: 0.93, green: 0.11, blue: 0.14),
-        text: Color(white: 0.93),
-        dim: Color(white: 0.50),
-        radius: 26, design: .monospaced, numerals: .monospaced, numeralWeight: .regular, tracking: 2.8)
+        ink: Color(white: 0.012),
+        his: Color(white: 0.96),
+        you: Color(red: 0.98, green: 0.22, blue: 0.24),
+        alert: Color(red: 1.0, green: 0.35, blue: 0.35),
+        coreHot: .white,
+        coreBody: Color(white: 0.80),
+        coreHalo: Color(white: 0.9).opacity(0.35),
+        calm: Color(white: 0.35),
+        thinking: Color(red: 0.98, green: 0.22, blue: 0.24))
 
-    /// Hot-rod red and gold, refined: hairline gold, a quiet reactor, thin figures.
-    static let stark = Theme(
-        id: "stark", name: "Stark", blurb: "Hot-rod red and gold leaf",
-        style: .stark,
-        background: Color(red: 0.035, green: 0.012, blue: 0.016),
-        tile: Color(red: 0.075, green: 0.030, blue: 0.034),
-        tileAlt: Color(red: 0.12, green: 0.035, blue: 0.042),
-        altInk: Color(red: 0.98, green: 0.93, blue: 0.86),
-        line: Color(red: 0.86, green: 0.68, blue: 0.36).opacity(0.28),
-        primary: Color(red: 0.92, green: 0.20, blue: 0.20),
-        accent: Color(red: 0.90, green: 0.72, blue: 0.40),
-        text: Color(red: 0.97, green: 0.93, blue: 0.88),
-        dim: Color(red: 0.66, green: 0.55, blue: 0.47),
-        radius: 14, design: .default, numerals: .default, numeralWeight: .thin, tracking: 2.4)
-
-    /// Frosted glass over a slow aurora: Apple-calm, soft and luminous.
-    static let glass = Theme(
-        id: "glass", name: "Glass", blurb: "Frosted panes over a slow aurora",
-        style: .glass,
-        background: Color(red: 0.020, green: 0.022, blue: 0.045),
-        tile: Color(white: 1, opacity: 0.055),
-        tileAlt: Color(white: 1, opacity: 0.10),
-        altInk: Color.white,
-        line: Color(white: 1, opacity: 0.13),
-        primary: Color.white,
-        accent: Color(red: 0.55, green: 0.62, blue: 1.0),
-        text: Color(white: 0.96),
-        dim: Color(white: 1, opacity: 0.52),
-        radius: 28, design: .rounded, numerals: .rounded, numeralWeight: .ultraLight, tracking: 1.4)
-
-    /// A film-style hologram: cyan wireframe, scan lines, fine readouts.
-    static let hologram = Theme(
-        id: "hologram", name: "Hologram", blurb: "Cyan wireframe and scan lines",
-        style: .hologram,
-        background: Color(red: 0.004, green: 0.020, blue: 0.032),
-        tile: Color(red: 0.30, green: 0.85, blue: 1.0).opacity(0.035),
-        tileAlt: Color(red: 0.30, green: 0.85, blue: 1.0).opacity(0.075),
-        altInk: Color(red: 0.80, green: 0.97, blue: 1.0),
-        line: Color(red: 0.35, green: 0.88, blue: 1.0).opacity(0.30),
-        primary: Color(red: 0.45, green: 0.92, blue: 1.0),
-        accent: Color(red: 1.0, green: 0.62, blue: 0.25),
-        text: Color(red: 0.82, green: 0.96, blue: 1.0),
-        dim: Color(red: 0.35, green: 0.62, blue: 0.70),
-        radius: 3, design: .monospaced, numerals: .monospaced, numeralWeight: .light, tracking: 2.6)
-
-    /// A luxury watch dial: champagne gold on black lacquer, serif figures, guilloché.
-    static let chronograph = Theme(
-        id: "chronograph", name: "Chronograph", blurb: "Champagne gold on black lacquer",
-        style: .chronograph,
-        background: Color(red: 0.018, green: 0.017, blue: 0.016),
-        tile: Color(red: 0.050, green: 0.047, blue: 0.044),
-        tileAlt: Color(red: 0.075, green: 0.068, blue: 0.060),
-        altInk: Color(red: 0.95, green: 0.90, blue: 0.80),
-        line: Color(red: 0.86, green: 0.76, blue: 0.58).opacity(0.20),
-        primary: Color(red: 0.90, green: 0.80, blue: 0.62),
-        accent: Color(red: 0.86, green: 0.30, blue: 0.22),
-        text: Color(red: 0.95, green: 0.92, blue: 0.86),
-        dim: Color(red: 0.60, green: 0.55, blue: 0.47),
-        radius: 18, design: .default, numerals: .serif, numeralWeight: .light, tracking: 3.0)
-
-    static let all = [dotMatrix, stark, glass, hologram, chronograph]
-    static func named(_ id: String) -> Theme { all.first { $0.id == id } ?? dotMatrix }
+    static let all = [arc, stark, glass, dotMatrix]
+    static func named(_ id: String) -> Theme { all.first { $0.id == id } ?? arc }
 }
 
 /// What the core shows.
 enum CorePhase: Equatable {
     case idle, listening, thinking, speaking, off, problem
+}
+
+/// Type: SF Pro throughout. Light weights at display sizes, regular for reading, monospaced digits.
+enum Fonts {
+    static func display(_ size: CGFloat) -> Font { .system(size: size, weight: .light) }
+    static func title(_ size: CGFloat) -> Font { .system(size: size, weight: .regular) }
+    static func body(_ size: CGFloat = 14) -> Font { .system(size: size) }
+    static func label(_ size: CGFloat = 12) -> Font { .system(size: size, weight: .medium) }
+    static func figure(_ size: CGFloat) -> Font { .system(size: size, weight: .light).monospacedDigit() }
 }

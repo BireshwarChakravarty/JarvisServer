@@ -2,9 +2,9 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
-/// JARVIS's app icon, drawn from scratch at build time: his mark (a bold ring, a glowing centre and
-/// one red signal) on a graphite body with a faint dot-matrix grain. Following Apple's guidance: a
-/// simple background, a few bold overlapping shapes, no text and no thin lines.
+/// JARVIS's app icon, drawn from scratch at build time: his core (a luminous ice-blue orb with a
+/// white-hot heart) inside the thin dial, with the gold "now" mark, on a deep night-blue body.
+/// Following Apple's guidance: a simple background, a few bold shapes, no text, no fine detail.
 enum AppIcon {
     static func image(pixels n: Int) -> CGImage? {
         let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
@@ -13,63 +13,44 @@ enum AppIcon {
         let s = CGFloat(n) / 1024
         ctx.scaleBy(x: s, y: s)
         ctx.interpolationQuality = .high
+        func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGColor { CGColor(srgbRed: r, green: g, blue: b, alpha: a) }
+        func gradient(_ colors: [CGColor], _ locations: [CGFloat]) -> CGGradient { CGGradient(colorsSpace: cs, colors: colors as CFArray, locations: locations)! }
 
-        // the body: Apple's macOS grid (an 824-point squircle centred on a 1024 canvas), with a soft shadow
+        // the body: Apple's macOS grid (an 824-point squircle on a 1024 canvas), with a soft shadow
         let body = squircle(CGRect(x: 100, y: 100, width: 824, height: 824))
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 26, color: CGColor(gray: 0, alpha: 0.45))
-        ctx.addPath(body); ctx.setFillColor(CGColor(gray: 0.06, alpha: 1)); ctx.fillPath()
+        ctx.addPath(body); ctx.setFillColor(rgb(0.02, 0.03, 0.06)); ctx.fillPath()
         ctx.restoreGState()
 
         ctx.saveGState()
         ctx.addPath(body); ctx.clip()
-        let graphite = CGGradient(colorsSpace: cs, colors: [CGColor(srgbRed: 0.17, green: 0.17, blue: 0.19, alpha: 1),
-                                                            CGColor(srgbRed: 0.035, green: 0.035, blue: 0.04, alpha: 1)] as CFArray, locations: [0, 1])!
-        ctx.drawLinearGradient(graphite, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
-        // dot-matrix grain
-        ctx.setFillColor(CGColor(gray: 1, alpha: 0.055))
-        var y: CGFloat = 117
-        while y < 924 { var x: CGFloat = 117; while x < 924 { ctx.fillEllipse(in: CGRect(x: x - 3.2, y: y - 3.2, width: 6.4, height: 6.4)); x += 34 }; y += 34 }
-        // a gentle light from above
-        let sheen = CGGradient(colorsSpace: cs, colors: [CGColor(gray: 1, alpha: 0.10), CGColor(gray: 1, alpha: 0)] as CFArray, locations: [0, 1])!
-        ctx.drawLinearGradient(sheen, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 560), options: [])
+        ctx.drawLinearGradient(gradient([rgb(0.07, 0.11, 0.20), rgb(0.015, 0.02, 0.045)], [0, 1]),
+                               start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
+        let c = CGPoint(x: 512, y: 512)
+        // the room's light around him
+        ctx.drawRadialGradient(gradient([rgb(0.20, 0.55, 1.0, 0.45), rgb(0.20, 0.55, 1.0, 0)], [0, 1]),
+                               startCenter: c, startRadius: 0, endCenter: c, endRadius: 420, options: [])
         ctx.restoreGState()
         ctx.addPath(body); ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.10)); ctx.setLineWidth(2); ctx.strokePath()
 
-        let c = CGPoint(x: 512, y: 512)
-        // the centre: a white-hot glow and a solid heart
-        let glow = CGGradient(colorsSpace: cs, colors: [CGColor(gray: 1, alpha: 0.55), CGColor(gray: 1, alpha: 0)] as CFArray, locations: [0, 1])!
-        ctx.drawRadialGradient(glow, startCenter: c, startRadius: 40, endCenter: c, endRadius: 190, options: [])
-        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
-        ctx.fillEllipse(in: CGRect(x: c.x - 58, y: c.y - 58, width: 116, height: 116))
-        // an inner ring of LEDs, brightest towards the signal, as in the Dot Matrix core
-        for k in 0..<28 {
-            let t = Double(k) / 28 * 2 * .pi
-            let near = 0.5 + 0.5 * cos(t - .pi / 4)
-            let p = CGPoint(x: c.x + CGFloat(cos(t)) * 150, y: c.y + CGFloat(sin(t)) * 150)
-            ctx.setFillColor(CGColor(gray: 1, alpha: 0.18 + 0.72 * pow(near, 2.2)))
-            ctx.fillEllipse(in: CGRect(x: p.x - 10, y: p.y - 10, width: 20, height: 20))
-        }
+        // the dial: a fine ring with the gold "now" mark
+        ctx.setStrokeColor(rgb(0.56, 0.93, 1.0, 0.35)); ctx.setLineWidth(10)
+        ctx.strokeEllipse(in: CGRect(x: c.x - 300, y: c.y - 300, width: 600, height: 600))
+        let a = CGFloat.pi / 3
+        ctx.setStrokeColor(rgb(1.0, 0.77, 0.42)); ctx.setLineWidth(22); ctx.setLineCap(.round)
+        ctx.move(to: CGPoint(x: c.x + cos(a) * 262, y: c.y + sin(a) * 262))
+        ctx.addLine(to: CGPoint(x: c.x + cos(a) * 340, y: c.y + sin(a) * 340))
+        ctx.strokePath()
 
-        // the ring: brushed silver, bright at the top
-        let ring = CGPath(ellipseIn: CGRect(x: c.x - 240, y: c.y - 240, width: 480, height: 480), transform: nil).copy(strokingWithWidth: 62, lineCap: .round, lineJoin: .round, miterLimit: 10)
+        // the core: halo, ice-blue body, white-hot heart
+        ctx.drawRadialGradient(gradient([rgb(0.30, 0.78, 1.0, 0.65), rgb(0.30, 0.78, 1.0, 0)], [0, 1]),
+                               startCenter: c, startRadius: 150, endCenter: c, endRadius: 280, options: [])
         ctx.saveGState()
-        ctx.addPath(ring); ctx.clip()
-        let silver = CGGradient(colorsSpace: cs, colors: [CGColor(gray: 1, alpha: 1), CGColor(gray: 0.78, alpha: 1), CGColor(gray: 0.93, alpha: 1)] as CFArray,
-                                locations: [0, 0.55, 1])!
-        ctx.drawLinearGradient(silver, start: CGPoint(x: 512, y: 760), end: CGPoint(x: 512, y: 264), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        ctx.addEllipse(in: CGRect(x: c.x - 205, y: c.y - 205, width: 410, height: 410)); ctx.clip()
+        ctx.drawRadialGradient(gradient([rgb(0.95, 1.0, 1.0), rgb(0.80, 0.96, 1.0), rgb(0.30, 0.78, 1.0), rgb(0.12, 0.42, 0.95)], [0, 0.18, 0.55, 1]),
+                               startCenter: CGPoint(x: c.x - 30, y: c.y + 40), startRadius: 0, endCenter: c, endRadius: 210, options: [.drawsAfterEndLocation])
         ctx.restoreGState()
-
-        // the one red signal, riding the ring
-        let a = CGFloat.pi / 4
-        let p = CGPoint(x: c.x + cos(a) * 240, y: c.y + sin(a) * 240)
-        let redGlow = CGGradient(colorsSpace: cs, colors: [CGColor(srgbRed: 0.95, green: 0.12, blue: 0.15, alpha: 0.6),
-                                                           CGColor(srgbRed: 0.95, green: 0.12, blue: 0.15, alpha: 0)] as CFArray, locations: [0, 1])!
-        ctx.drawRadialGradient(redGlow, startCenter: p, startRadius: 30, endCenter: p, endRadius: 110, options: [])
-        ctx.setFillColor(CGColor(gray: 0.06, alpha: 1))
-        ctx.fillEllipse(in: CGRect(x: p.x - 62, y: p.y - 62, width: 124, height: 124))      // a dark collar where it sits on the ring
-        ctx.setFillColor(CGColor(srgbRed: 0.93, green: 0.11, blue: 0.14, alpha: 1))
-        ctx.fillEllipse(in: CGRect(x: p.x - 48, y: p.y - 48, width: 96, height: 96))
         return ctx.makeImage()
     }
 

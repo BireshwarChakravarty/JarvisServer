@@ -45,6 +45,8 @@ final class Conductor {
     private(set) var lastHeard = ""
     private(set) var lastSaid = ""
     private(set) var problem: String?
+    /// A yes/no question waiting for the user's answer (shown in the window with buttons too).
+    private(set) var pendingQuestion: String?
     /// The UI listens here (main queue).
     var onChange: (() -> Void)?
 
@@ -573,8 +575,28 @@ final class Conductor {
 
     // MARK: confirmation and announcements
 
-    /// Asks the user yes or no, out loud, and waits for the answer (15 s, then "no").
+    /// Asks the user yes or no, out loud and on screen, and waits for the answer (20 s, then "no").
     func confirm(_ question: String) async -> Bool {
+        await MainActor.run { self.pendingQuestion = question; self.changed() }
+        let yes = await askYesNo(question)
+        await MainActor.run { self.pendingQuestion = nil; self.changed() }
+        return yes
+    }
+
+    /// The answer given on screen (the window's buttons).
+    func answerConfirm(_ yes: Bool) {
+        if phase == .confirming, let w = confirmWaiter {
+            confirmWaiter = nil
+            resetHearing()
+            phase = resumeAfterConfirm
+            audio.cue(yes ? .confirm : .done)
+            w.resume(returning: yes)
+        } else {
+            live?.resolveConfirmation(yes)
+        }
+    }
+
+    private func askYesNo(_ question: String) async -> Bool {
         if let c = live, c.ready { return await c.confirm(question) }
         return await withCheckedContinuation { cont in
             DispatchQueue.main.async {
@@ -636,6 +658,16 @@ final class Conductor {
     /// The menu's "Talk to JARVIS": as if his name had been said.
     func talk() {
         if wantsLive { startLive() } else { audio.cue(.wake); beginListening(followUp: false) }
+    }
+
+    /// The window's stop button (and Esc): stop whatever he's doing and wait for his name again.
+    func stopAll() {
+        requestID += 1
+        live?.finish(.finished)
+        voice.stop()
+        if phase == .confirming, let w = confirmWaiter { confirmWaiter = nil; w.resume(returning: false) }
+        if [.listening, .thinking, .speaking, .confirming].contains(phase) { phase = .idle }
+        resetHearing()
     }
 
     /// The talk shortcut: talk, or stop him if he's speaking, or end a conversation.

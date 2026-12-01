@@ -156,6 +156,14 @@ jobs:
           check "refused an unpaired phone" 'test "$UNPAIRED" = 401'
           [ $ok = 1 ]
 
+      - name: Showcase (JARVIS's real windows, photographed for review)
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/snapshots/real"
+          dist/JARVIS.app/Contents/MacOS/JARVIS --showcase "$RUNNER_TEMP/snapshots/real"
+          ls "$RUNNER_TEMP/snapshots/real" | head -60
+
       - name: Launch test (the app starts, stays up, and quits when asked)
         run: |
           open dist/JARVIS.app --args --show-hud

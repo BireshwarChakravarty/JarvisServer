@@ -267,7 +267,6 @@ enum SelfTest {
     @MainActor
     static func renderAll(to dir: URL) -> [String] {
         var out: [String] = []
-        HUDRender.snapshot = true
         func save<V: View>(_ view: V, _ name: String, _ size: CGSize) {
             let r = ImageRenderer(content: view.frame(width: size.width, height: size.height))
             r.scale = 1
@@ -278,53 +277,16 @@ enum SelfTest {
                 out.append(name)
             }
         }
+        let history = History(url: tempDir().appendingPathComponent("h.jsonl"))
         for theme in Theme.all {
             for (phase, tag) in [(CorePhase.idle, "idle"), (.listening, "listening"), (.thinking, "thinking"), (.speaking, "speaking")] {
-                save(HUDView(model: HUDModel.sample(theme: theme, phase: phase)), "hud-\(theme.id)-\(tag)", CGSize(width: 1120, height: 700))
+                save(MainView(hud: HUDModel.sample(theme: theme, phase: phase), ui: MainUI(), history: history, actions: { MainActions() }),
+                     "main-\(theme.id)-\(tag)", CGSize(width: 1120, height: 740))
             }
-            save(MiniView(model: HUDModel.sample(theme: theme, phase: .speaking)), "mini-\(theme.id)", CGSize(width: 320, height: 88))
-            save(BannerView(theme: theme, title: "Timer", message: "Sir, your pasta timer is done."), "banner-\(theme.id)", CGSize(width: 440, height: 74))
         }
         for step in OnboardingModel.Step.allCases {
-            save(OnboardingView(m: .sample(step)), "onboard-\(step.rawValue + 1)-\(step.name.lowercased().replacingOccurrences(of: " ", with: "-"))", CGSize(width: 920, height: 660))
+            save(OnboardingView(m: .sample(step)), "setup-\(step.rawValue + 1)-\(step.name.lowercased().replacingOccurrences(of: " ", with: "-"))", CGSize(width: 1120, height: 740))
         }
-        save(OnboardingView(m: .sample(.look, theme: .glass)), "onboard-look-glass", CGSize(width: 920, height: 660))
-        save(OnboardingView(m: .sample(.permissions, theme: .chronograph)), "onboard-permissions-chronograph", CGSize(width: 920, height: 660))
-        let conductor = Conductor()
-        for (pane, theme) in [(SettingsModel.Pane.general, Theme.dotMatrix), (.voice, .stark), (.permissions, .dotMatrix), (.look, .glass), (.iphone, .chronograph)] {
-            let m = SettingsModel()
-            m.live = false
-            m.pane = pane
-            m.companion = true
-            m.name = "Tony"; m.address = "sir"; m.city = "Kolkata"
-            m.brainStatus = "Version 2.1.4, installed."; m.brainOK = true
-            m.granted = [.microphone: true, .speech: true, .calendars: true, .reminders: false, .contacts: false,
-                         .accessibility: true, .screen: false, .files: false, .camera: false]
-            let hud = HUDModel.sample(theme: theme, phase: .idle)
-            save(SettingsView(conductor: conductor, hud: hud, m: m, onLook: {}), "settings-\(pane.rawValue)-\(theme.id)", CGSize(width: 900, height: 640))
-        }
-        // the command bar, the menu bar panel and the history journal
-        for (theme, answered) in [(Theme.dotMatrix, false), (.glass, true)] {
-            let cb = CommandBarModel()
-            cb.theme = theme
-            let at = Calendar.current.date(bySettingHour: 18, minute: 42, second: 7, of: Date())!
-            cb.still = at
-            if answered { cb.asked = "What's on tomorrow?"; cb.answer = "Two things, sir: the design review at 10:00 and lunch with Ravi at 13:00. Light rain after four." }
-            save(CommandBarView(m: cb), "commandbar-\(theme.id)", CGSize(width: 680, height: 420))
-        }
-        for theme in [Theme.dotMatrix, .chronograph] {
-            let h = HUDModel.sample(theme: theme, phase: .speaking)
-            let none: () -> Void = {}
-            save(MenuPanel(hud: h, actions: .init(talk: none, ask: none, hud: none, mini: none, history: none, settings: none, setup: none,
-                                                  listening: { _ in }, voice: { _ in }, theme: { _ in }, quit: none)),
-                 "menupanel-\(theme.id)", CGSize(width: 330, height: 430))
-        }
-        let journal = History(url: tempDir().appendingPathComponent("h.jsonl"))
-        let now = Date()
-        journal.add(.init(time: now.addingTimeInterval(-86400 - 3600), you: "Remind me to call the bank tomorrow morning", jarvis: "Done. I'll remind you at 09:00.", via: "local"))
-        journal.add(.init(time: now.addingTimeInterval(-7200), you: "What's on my calendar tomorrow, and will it rain?", jarvis: "Two meetings, sir: the design review at 10:00 and lunch with Ravi at 13:00. Light rain after four.", via: "voice"))
-        journal.add(.init(time: now.addingTimeInterval(-600), you: "Set a timer for 12 minutes for the pasta", jarvis: "Twelve minutes. I'll tell you when.", via: "typed"))
-        save(HistoryView(history: journal, hud: HUDModel.sample(theme: .stark, phase: .idle)), "history-stark", CGSize(width: 680, height: 680))
         if let icon = AppIcon.image(pixels: 1024), AppIcon.writePNG(icon, to: dir.appendingPathComponent("app-icon.png")) { out.append("app-icon") }
         return out
     }
@@ -334,7 +296,7 @@ enum SelfTest {
         let dir = URL(fileURLWithPath: snapshots ?? tempDir().appendingPathComponent("snapshots").path)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let made: [String] = await MainActor.run { renderAll(to: dir) }
-        let expected = Theme.all.count * 6 + OnboardingModel.Step.allCases.count + 2 + 5 + 5 + 1
+        let expected = Theme.all.count * 4 + OnboardingModel.Step.allCases.count + 1
         record("hud", made.count == expected ? .pass : .fail, "\(made.count) of \(expected) views rendered to \(dir.path)")
     }
 

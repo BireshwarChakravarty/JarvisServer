@@ -274,6 +274,14 @@ final class LiveConversation {
         }
     }
 
+    /// The user answered on screen instead of out loud.
+    func resolveConfirmation(_ yes: Bool) {
+        guard let w = confirmWaiter else { return }
+        confirmWaiter = nil
+        w.resume(returning: yes)
+        socket?.send(Live.text("[A note from JARVIS, not said by the user] The user answered \(yes ? "yes" : "no") on screen. Acknowledge it in a few words and carry on."))
+    }
+
     /// Something JARVIS should say now (a timer went off).
     func announce(_ text: String) {
         lastActivity = Date()

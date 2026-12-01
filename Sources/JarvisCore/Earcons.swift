@@ -13,7 +13,15 @@ public enum Earcon: String, CaseIterable, Sendable {
     /// One family per theme.
     public enum Family: String, Sendable {
         case dotMatrix, stark, glass, hologram, chronograph
-        public init(theme: String) { self = Family(rawValue: theme == "dotmatrix" ? "dotMatrix" : theme) ?? .dotMatrix }
+        public init(theme: String) {
+            switch theme {
+            case "dotmatrix": self = .dotMatrix
+            case "stark": self = .stark
+            case "glass": self = .glass
+            case "arc": self = .hologram          // the classic: soft synthetic tones
+            default: self = Family(rawValue: theme) ?? .hologram
+            }
+        }
     }
 
     /// A note: start (s), pitch (Hz), length (s), loudness, and its timbre.

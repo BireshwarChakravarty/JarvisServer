@@ -135,7 +135,7 @@ final class Settings {
     var companion: Bool { get { d.bool(forKey: "companion") } set { d.set(newValue, forKey: "companion") } }
 
     // the look (3.1)
-    var theme: String { get { d.string(forKey: "theme") ?? "dotmatrix" } set { d.set(newValue, forKey: "theme") } }
+    var theme: String { get { d.string(forKey: "theme") ?? "arc" } set { d.set(newValue, forKey: "theme") } }
     var popUp: Bool { get { d.object(forKey: "popUp") as? Bool ?? true } set { d.set(newValue, forKey: "popUp") } }
     var hotkey: Bool { get { d.object(forKey: "hotkey") as? Bool ?? true } set { d.set(newValue, forKey: "hotkey") } }
     var sounds: Bool { get { d.object(forKey: "sounds") as? Bool ?? true } set { d.set(newValue, forKey: "sounds") } }
