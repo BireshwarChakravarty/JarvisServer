@@ -1,3 +1,4 @@
+import AppKit
 import JarvisCore
 import SwiftUI
 
@@ -344,11 +345,16 @@ enum HUDText {
 
 struct HUDView: View {
     @ObservedObject var model: HUDModel
+    @State var shown = false
+
+    /// Tiles are in place: after the entrance, at once with Reduce Motion, always in snapshots.
+    private var settled: Bool { shown || model.still != nil || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     var body: some View {
         let t = model.theme
         ZStack {
             Backdrop(theme: t).equatable()
+            AmbientLight(hour: Calendar.current.component(.hour, from: model.now))
             GeometryReader { geo in
                 let pad: CGFloat = 22, g: CGFloat = 12
                 let W = geo.size.width - pad * 2, H = geo.size.height - pad * 2
@@ -358,22 +364,22 @@ struct HUDView: View {
                 let h1 = rows * 0.47, h2 = rows * 0.27, h3 = rows - h1 - h2
                 let w = { (n: Int) -> CGFloat in col * CGFloat(n) + g * CGFloat(n - 1) }
                 VStack(alignment: .leading, spacing: g) {
-                    headerBar(t).frame(height: header)
+                    headerBar(t).frame(height: header).entrance(settled, 0)
                     HStack(spacing: g) {
-                        clock(t, width: w(2), height: h1).frame(width: w(2), height: h1)
-                        coreTile(t).frame(width: w(2), height: h1)
-                        weatherTile(t).frame(width: w(2), height: h1)
+                        clock(t, width: w(2), height: h1).frame(width: w(2), height: h1).entrance(settled, 1)
+                        coreTile(t).frame(width: w(2), height: h1).entrance(settled, 0)
+                        weatherTile(t).frame(width: w(2), height: h1).entrance(settled, 2)
                     }
                     HStack(spacing: g) {
-                        conversation(t).frame(width: w(4), height: h2)
-                        nextUp(t).frame(width: w(2), height: h2)
+                        conversation(t).frame(width: w(4), height: h2).entrance(settled, 3)
+                        nextUp(t).frame(width: w(2), height: h2).entrance(settled, 4)
                     }
                     HStack(spacing: g) {
-                        cpu(t).frame(width: w(1), height: h3)
-                        memory(t).frame(width: w(1), height: h3)
-                        network(t).frame(width: w(1), height: h3)
-                        power(t).frame(width: w(1), height: h3)
-                        timers(t).frame(width: w(2), height: h3)
+                        cpu(t).frame(width: w(1), height: h3).entrance(settled, 5)
+                        memory(t).frame(width: w(1), height: h3).entrance(settled, 6)
+                        network(t).frame(width: w(1), height: h3).entrance(settled, 7)
+                        power(t).frame(width: w(1), height: h3).entrance(settled, 8)
+                        timers(t).frame(width: w(2), height: h3).entrance(settled, 9)
                     }
                 }
                 .padding(pad)
@@ -381,8 +387,8 @@ struct HUDView: View {
             if model.booting { BootView(model: model) }
         }
         .preferredColorScheme(.dark)
-        .onAppear { model.attach() }
-        .onDisappear { model.detach() }
+        .onAppear { model.attach(); shown = true }
+        .onDisappear { model.detach(); shown = false }
     }
 
     // MARK: header
@@ -411,6 +417,8 @@ struct HUDView: View {
                 Text(HUDText.clock(model.now))
                     .font(t.numeral(min(width / 2.9, height * 0.52)))
                     .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .animation(.snappy(duration: 0.4), value: HUDText.clock(model.now))
                     .foregroundStyle(t.style == .stark ? AnyShapeStyle(LinearGradient(colors: [t.text, t.accent], startPoint: .top, endPoint: .bottom)) : AnyShapeStyle(t.primary))
                     .shadow(color: t.style == .hologram ? t.primary.opacity(0.6) : .clear, radius: 10)
                     .lineLimit(1).minimumScaleFactor(0.5)
@@ -746,7 +754,7 @@ struct BootView: View {
     }
 }
 
-// MARK: - history
+// MARK: - history: a journal of what was said
 
 struct DayGroup: Identifiable {
     let day: Date
@@ -756,43 +764,132 @@ struct DayGroup: Identifiable {
 
 struct HistoryView: View {
     let history: History
-    @State private var query = ""
-    @State private var tick = 0
+    @ObservedObject var hud: HUDModel
+    @State var query = ""
+    @State var hover: UUID?
 
     var body: some View {
+        let t = hud.theme
         let groups = history.days(history.search(query)).map { DayGroup(day: $0.day, entries: $0.entries) }
         VStack(spacing: 0) {
-            HStack {
-                TextField("Search what was said", text: $query).textFieldStyle(.roundedBorder)
-                Button("Refresh") { tick += 1 }
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("History").font(Ob.heading(t, 26)).foregroundStyle(J.ink(t))
+                    Text("\(history.entries.count) exchange\(history.entries.count == 1 ? "" : "s"), kept on this Mac.").font(.system(size: 12)).foregroundStyle(J.mute(t))
+                }
+                Spacer()
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(J.mute(t))
+                    TextField("Search what was said", text: $query).textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(J.ink(t))
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8).frame(width: 240)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.black.opacity(0.28)))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(J.hairlineStrong, lineWidth: 1))
             }
-            .padding(12)
+            .padding(.horizontal, 28).padding(.top, 40).padding(.bottom, 16)
+            JDivider()
             if groups.isEmpty {
-                Spacer()
-                Text(query.isEmpty ? "Nothing yet. Say “Jarvis” and ask something." : "No conversations match.").foregroundStyle(.secondary)
-                Spacer()
+                VStack(spacing: 14) {
+                    CoreView(theme: t, phase: .idle, levels: { (0, 0) }, still: hud.still).frame(width: 90, height: 90)
+                    Text(query.isEmpty ? "Nothing here yet." : "Nothing matches “\(query)”.").font(Ob.heading(t, 20)).foregroundStyle(J.ink(t))
+                    Text(query.isEmpty ? "Say “Jarvis” and ask me something. I'll keep a record here." : "Try fewer words, or a name.")
+                        .font(.system(size: 13)).foregroundStyle(J.mute(t))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List {
-                    ForEach(groups) { g in
-                        Section(Calendar.current.isDateInToday(g.day) ? "Today" : Clock.day(g.day)) {
-                            ForEach(g.entries) { e in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack {
-                                        Text(Clock.time(e.time)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                        Text(e.via == "voice" ? "Gemini" : (e.via == "typed" ? "typed" : (e.via == "phone" ? "iPhone" : "on-device"))).font(.caption).foregroundStyle(.tertiary)
-                                    }
-                                    if !e.you.isEmpty { Text(e.you).fontWeight(.medium).textSelection(.enabled) }
-                                    if !e.jarvis.isEmpty { Text(e.jarvis).foregroundStyle(.secondary).textSelection(.enabled) }
-                                }
-                                .padding(.vertical, 3)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10, pinnedViews: [.sectionHeaders]) {
+                        ForEach(groups) { g in
+                            Section {
+                                ForEach(g.entries.reversed()) { e in entry(t, e) }
+                            } header: {
+                                Text(dayTitle(g.day).uppercased()).font(.system(size: 10.5, weight: .semibold)).tracking(1.6).foregroundStyle(J.mute(t))
+                                    .padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(t.background.opacity(0.92))
                             }
                         }
                     }
+                    .padding(.horizontal, 28).padding(.vertical, 14)
                 }
-                .id(tick)
+                .scrollIndicators(.never)
             }
         }
-        .frame(minWidth: 520, minHeight: 480)
+        .frame(minWidth: 560, minHeight: 480)
+        .background(ZStack { Backdrop(theme: t).equatable(); Color.black.opacity(0.4) }.ignoresSafeArea())
         .preferredColorScheme(.dark)
+    }
+
+    private func dayTitle(_ d: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(d) { return "Today" }
+        if cal.isDateInYesterday(d) { return "Yesterday" }
+        return Clock.day(d)
+    }
+
+    private func entry(_ t: Theme, _ e: History.Entry) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(Clock.time(e.time)).font(.system(size: 11.5, weight: .medium, design: .rounded)).monospacedDigit().foregroundStyle(J.body(t))
+                Text(e.via == "voice" ? "Gemini" : (e.via == "typed" ? "Typed" : (e.via == "phone" ? "iPhone" : "Voice")))
+                    .font(.system(size: 9.5, weight: .medium)).foregroundStyle(J.mute(t))
+            }
+            .frame(width: 52, alignment: .trailing)
+            VStack(alignment: .leading, spacing: 8) {
+                if !e.you.isEmpty { Text(e.you).font(.system(size: 13, weight: .medium)).foregroundStyle(J.body(t)).textSelection(.enabled) }
+                if !e.jarvis.isEmpty {
+                    Text(e.jarvis).font(.system(size: 13.5)).foregroundStyle(J.ink(t)).lineSpacing(3).textSelection(.enabled)
+                        .padding(.leading, 12)
+                        .overlay(alignment: .leading) { Rectangle().fill(J.signal(t).opacity(0.7)).frame(width: 2) }
+                }
+            }
+            Spacer(minLength: 0)
+            if hover == e.id {
+                Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(e.jarvis, forType: .string) } label: {
+                    Image(systemName: "doc.on.doc").font(.system(size: 11)).foregroundStyle(J.mute(t))
+                }
+                .buttonStyle(.plain).help("Copy his answer")
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(hover == e.id ? J.raise2 : J.raise))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(J.hairline, lineWidth: 1))
+        .onHover { hover = $0 ? e.id : (hover == e.id ? nil : hover) }
+    }
+}
+
+// MARK: - motion and ambient light
+
+/// Each tile settles into place in turn when the HUD opens: a short, choreographed entrance.
+struct Entrance: ViewModifier {
+    let settled: Bool
+    let order: Int
+    func body(content: Content) -> some View {
+        content
+            .opacity(settled ? 1 : 0)
+            .offset(y: settled ? 0 : 14)
+            .scaleEffect(settled ? 1 : 0.985)
+            .animation(.spring(response: 0.55, dampingFraction: 0.86).delay(settled ? Double(order) * 0.045 : 0), value: settled)
+    }
+}
+
+extension View {
+    func entrance(_ settled: Bool, _ order: Int) -> some View { modifier(Entrance(settled: settled, order: order)) }
+}
+
+/// A faint wash of light that follows the day: rose at dawn, clear by day, amber at dusk, deep blue at night.
+struct AmbientLight: View, Equatable {
+    let hour: Int
+    var body: some View {
+        let (colour, strength): (Color, Double) = {
+            switch hour {
+            case 5..<8: return (Color(red: 1.0, green: 0.55, blue: 0.40), 0.10)
+            case 8..<17: return (.white, 0.0)
+            case 17..<20: return (Color(red: 1.0, green: 0.48, blue: 0.16), 0.09)
+            default: return (Color(red: 0.18, green: 0.28, blue: 0.80), 0.10)
+            }
+        }()
+        RadialGradient(colors: [colour.opacity(strength), .clear], center: .top, startRadius: 0, endRadius: 760)
+            .allowsHitTesting(false)
+            .animation(.easeInOut(duration: 2), value: hour)
     }
 }

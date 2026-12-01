@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Foundation
 
 // One program, three jobs:
@@ -9,6 +10,9 @@ let arguments = CommandLine.arguments
 if arguments.count > 1, arguments[1] == "mcp" { MCPShim.run() }
 if arguments.contains("--selftest") { SelfTest.main(arguments) }
 if arguments.contains("--version") { print(AppInfo.version); exit(0) }
+if let i = arguments.firstIndex(of: "--render-icon"), i + 1 < arguments.count {
+    exit(AppIcon.writeIconset(to: URL(fileURLWithPath: arguments[i + 1])) ? 0 : 1)
+}
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let conductor = Conductor()
@@ -17,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var menuBar: MenuBar?
     var settings: SettingsWindow?
     let hotkey = Hotkey()
+    let askKey = Hotkey(id: 2, label: "⌥⌘Space")
+    var commandBar: CommandBar?
     var onboarding: Onboarding?
     private var wasActive = false
     private var booted = false
@@ -43,6 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         conductor.onChange = { [weak self] in self?.sync() }
         conductor.onAlert = { [weak self] title, message in self?.windows.showBanner(title: title, message: message) }
         Hotkey.handler = { [weak self] in self?.conductor.hotkey() }
+        let bar = CommandBar(conductor: conductor, hud: hud)
+        commandBar = bar
+        Hotkey.handlers[2] = { [weak bar] in bar?.toggle() }
+        menuBar?.openCommandBar = { [weak bar] in bar?.show() }
         applyLook()
         let needsSetup = !Settings.shared.onboarded
         conductor.start(hearing: !needsSetup)
@@ -92,7 +102,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Theme, shortcut and other look settings, applied now.
     func applyLook() {
         hud.theme = Theme.named(Settings.shared.theme)
-        if Settings.shared.hotkey { hotkey.register() } else { hotkey.unregister() }
+        if Settings.shared.hotkey {
+            hotkey.register()
+            askKey.register(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey | cmdKey))
+        } else { hotkey.unregister(); askKey.unregister() }
     }
 
     /// The conductor changed: refresh the menu bar and the HUD.

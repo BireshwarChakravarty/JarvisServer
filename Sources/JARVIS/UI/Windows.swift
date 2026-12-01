@@ -140,14 +140,16 @@ final class HUDWindows {
 
     func showHistory() {
         if historyWindow == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 640), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 680), styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.title = "JARVIS History"
+            w.titlebarAppearsTransparent = true
+            w.titleVisibility = .hidden
             w.appearance = NSAppearance(named: .darkAqua)
             w.isReleasedWhenClosed = false
             w.center()
             historyWindow = w
         }
-        historyWindow?.contentView = NSHostingView(rootView: HistoryView(history: history))   // fresh each time: newest first
+        historyWindow?.contentView = NSHostingView(rootView: HistoryView(history: history, hud: model))   // fresh each time: newest first
         NSApp.activate(ignoringOtherApps: true)
         historyWindow?.makeKeyAndOrderFront(nil)
     }
@@ -177,27 +179,43 @@ final class HUDWindows {
     }
 }
 
-/// A global keyboard shortcut (⌥Space by default) to talk to JARVIS. Carbon hot keys need no
-/// Accessibility permission.
+/// Global keyboard shortcuts: ⌥Space to talk, ⌥⌘Space for the command bar. Carbon hot keys need
+/// no Accessibility permission.
 final class Hotkey {
-    nonisolated(unsafe) static var handler: (() -> Void)?
+    /// The talk shortcut's action (kept for the existing caller).
+    nonisolated(unsafe) static var handler: (() -> Void)? {
+        get { handlers[1] }
+        set { handlers[1] = newValue }
+    }
+    nonisolated(unsafe) static var handlers: [UInt32: () -> Void] = [:]
+    nonisolated(unsafe) private static var installed = false
     private var ref: EventHotKeyRef?
-    private var installed = false
+    let id: UInt32
+    let label: String
+
+    init(id: UInt32 = 1, label: String = "⌥Space") {
+        self.id = id
+        self.label = label
+    }
 
     func register(keyCode: UInt32 = UInt32(kVK_Space), modifiers: UInt32 = UInt32(optionKey)) {
         unregister()
-        if !installed {
+        if !Hotkey.installed {
             var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-            InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-                DispatchQueue.main.async { Hotkey.handler?() }
+            InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+                var hk = EventHotKeyID()
+                GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                                  MemoryLayout<EventHotKeyID>.size, nil, &hk)
+                let which = hk.id
+                DispatchQueue.main.async { Hotkey.handlers[which]?() }
                 return noErr
             }, 1, &spec, nil, nil)
-            installed = true
+            Hotkey.installed = true
         }
-        let id = EventHotKeyID(signature: OSType(0x4A525653), id: 1)       // 'JRVS'
-        let status = RegisterEventHotKey(keyCode, modifiers, id, GetApplicationEventTarget(), 0, &ref)
-        if status != noErr { Log.warn("app", "the talk shortcut couldn't be registered (\(status)); another app may use ⌥Space") }
-        else { Log.info("app", "talk shortcut ⌥Space ready") }
+        let hid = EventHotKeyID(signature: OSType(0x4A525653), id: id)       // 'JRVS'
+        let status = RegisterEventHotKey(keyCode, modifiers, hid, GetApplicationEventTarget(), 0, &ref)
+        if status != noErr { Log.warn("app", "the \(label) shortcut couldn't be registered (\(status)); another app may use it") }
+        else { Log.info("app", "shortcut \(label) ready") }
     }
 
     func unregister() {

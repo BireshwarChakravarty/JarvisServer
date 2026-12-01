@@ -12,7 +12,14 @@ BIN="$(swift build -c release --arch arm64 --show-bin-path)/JARVIS"
 
 rm -rf dist && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/JARVIS"
-cp packaging/jarvis.icns "$APP/Contents/Resources/JARVIS.icns"
+# the icon is drawn by the app itself (Sources/JARVIS/UI/AppIcon.swift), then packed by iconutil
+ICONSET="$(mktemp -d)/JARVIS.iconset"
+if "$APP/Contents/MacOS/JARVIS" --render-icon "$ICONSET" && iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/JARVIS.icns"; then
+  echo "icon drawn"
+else
+  echo "couldn't draw the icon; using the packaged one" >&2
+  cp packaging/jarvis.icns "$APP/Contents/Resources/JARVIS.icns"
+fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
