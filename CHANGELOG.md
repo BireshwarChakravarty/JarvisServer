@@ -7,6 +7,12 @@ Release numbers are MAJOR.MINOR from the `VERSION` file plus the number of commi
 (`scripts/version.sh`); the running version is at the top of the menu-bar menu. The 30 builds published
 between 14 and 23 November 2026 count as 1.0 to 1.30; everything below "2.0" is from that series.
 
+## 5.1.3: Accessibility and Screen Recording "Allow" always works
+
+- macOS shows its own prompt for these only the first time an app asks, so a second click on Allow did nothing. Allow now also opens the right page in System Settings every time.
+- In setup, after you press Allow, it says what to do next: switch JARVIS on in System Settings.
+- Repair (in setup and in Settings › Permissions): if the switch won't stay on, which happens after an update when macOS remembers an older copy of JARVIS, Repair clears his entry, asks again and opens the page.
+
 ## 5.1.1: Quit & Reopen fixed
 
 - When macOS asks to "Quit & Reopen" JARVIS after you allow a permission, he now comes back. Before, the reopened copy saw the old one still quitting and closed itself, so it looked like a crash.

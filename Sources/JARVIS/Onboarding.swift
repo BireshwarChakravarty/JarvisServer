@@ -107,6 +107,19 @@ enum Perm: String, CaseIterable, Identifiable {
     func openSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(url) }
     }
+
+    /// macOS keeps these against the exact app it first saw; after an update the switch can sit "on"
+    /// for an old copy, or flip back off. Repair clears JARVIS's entry and asks afresh.
+    var repairable: Bool { self == .accessibility || self == .screen }
+
+    func repair() {
+        let service = self == .accessibility ? "Accessibility" : "ScreenCapture"
+        let id = Bundle.main.bundleIdentifier ?? "com.jarvisassistant.jarvis"
+        let r = shell("/usr/bin/tccutil", ["reset", service, id], timeout: 10)
+        Log.info("permissions", "repair \(service): tccutil \(r.status == 0 ? "cleared the entry" : "failed: \(r.err.prefix(120))")")
+        if self == .accessibility { Accessibility.ask() } else { ScreenReader.ask() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.openSettings() }
+    }
 }
 
 // MARK: - state
@@ -150,6 +163,8 @@ final class OnboardingModel: ObservableObject {
     @Published var heard = ""
     @Published var said = ""
     @Published var heardIt = false
+    /// Permissions the user has pressed Allow for during setup.
+    @Published var asked: Set<Perm> = []
 
     /// False for snapshots: nothing is saved and nothing is asked.
     var live = true
@@ -282,8 +297,9 @@ final class Onboarding: NSObject, NSWindowDelegate {
         case .calendars: Task { try? await self.conductor.tools.calendarAccess(); refresh() }
         case .reminders: Task { try? await self.conductor.tools.remindersAccess(); refresh() }
         case .contacts: Task { _ = await self.conductor.tools.contactsAccess(); refresh() }
-        case .accessibility: Accessibility.ask(); refresh()
-        case .screen: ScreenReader.ask(); refresh()
+        // macOS shows its own prompt only the first time; open the right page every time so Allow always does something
+        case .accessibility: Accessibility.ask(); refresh(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { p.openSettings() }
+        case .screen: ScreenReader.ask(); refresh(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { p.openSettings() }
         case .camera: AVCaptureDevice.requestAccess(for: .video) { _ in refresh() }
         case .files: p.openSettings()
         }
@@ -670,10 +686,18 @@ struct OnboardingView: View {
                 if ok {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 15)).foregroundStyle(Ob.good)
                 } else {
-                    Ob.Small(theme: t, title: m.live && !p.askable ? "Settings" : "Allow", filled: p.group == .essential) { m.onRequest(p) }
+                    Ob.Small(theme: t, title: m.live && !p.askable ? "Settings" : "Allow", filled: p.group == .essential) { m.asked.insert(p); m.onRequest(p) }
                 }
             }
             Text(p.why).font(t.font(10.5)).foregroundStyle(t.dim).fixedSize(horizontal: false, vertical: true)
+            if !ok && m.asked.contains(p) && p.repairable {
+                HStack(spacing: 6) {
+                    Text("Switch JARVIS on in System Settings.").font(t.font(10.5, .medium)).foregroundStyle(Ob.warn)
+                    Spacer(minLength: 2)
+                    Button { p.repair() } label: { Text("Repair").font(t.font(10.5, .semibold)).foregroundStyle(t.text).underline() }.buttonStyle(.plain)
+                        .help("If the switch won't stay on: clear JARVIS's entry and ask again")
+                }
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)

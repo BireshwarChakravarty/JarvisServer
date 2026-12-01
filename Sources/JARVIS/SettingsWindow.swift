@@ -122,6 +122,7 @@ final class SettingsModel: ObservableObject {
     @Published var companionHost = ""
     @Published var companionStatus = ""
     @Published var pairing = 0
+    @Published var repairNote: Perm?
 
     /// For snapshots: nothing is read from the system.
     var live = true
@@ -429,9 +430,19 @@ struct SettingsView: View {
                     if i > 0 { JDivider() }
                     JRow(theme: t, title: p.title, detail: p.why, symbol: p.symbol) {
                         if m.granted[p] == true { JStatus(theme: t, ok: true, text: "Allowed") }
-                        else { JButton(theme: t, title: m.live && !p.askable ? "Open Settings" : "Allow", kind: p.group == .essential ? .primary : .secondary) { request(p) } }
+                        else {
+                            HStack(spacing: 6) {
+                                if p.repairable { JButton(theme: t, title: "Repair", kind: .quiet) { p.repair(); m.repairNote = p } }
+                                JButton(theme: t, title: m.live && !p.askable ? "Open Settings" : "Allow", kind: p.group == .essential ? .primary : .secondary) { request(p) }
+                            }
+                        }
                     }
                 }
+            }
+        }
+        if let p = m.repairNote, m.granted[p] != true {
+            JCard(theme: t) {
+                JRow(theme: t, title: "Now turn JARVIS on", detail: "In the System Settings window: switch JARVIS on under \(p.title). If he isn't listed, click + and choose JARVIS in Applications. This page updates by itself.", symbol: "arrow.turn.down.right") { EmptyView() }
             }
         }
         JGroupLabel(theme: t, text: "Automation")
@@ -451,8 +462,9 @@ struct SettingsView: View {
         case .calendars: Task { try? await conductor.tools.calendarAccess(); refresh() }
         case .reminders: Task { try? await conductor.tools.remindersAccess(); refresh() }
         case .contacts: Task { _ = await conductor.tools.contactsAccess(); refresh() }
-        case .accessibility: Accessibility.ask(); refresh()
-        case .screen: ScreenReader.ask(); refresh()
+        // macOS shows its own prompt only the first time; open the right page every time so Allow always does something
+        case .accessibility: Accessibility.ask(); refresh(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { p.openSettings() }
+        case .screen: ScreenReader.ask(); refresh(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { p.openSettings() }
         case .camera: AVCaptureDevice.requestAccess(for: .video) { _ in refresh() }
         case .files: p.openSettings()
         }
