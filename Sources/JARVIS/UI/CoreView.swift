@@ -87,38 +87,66 @@ private struct Orb {
         glow.fill(Path(ellipseIn: ring(r * 2.0)), with: .radialGradient(
             Gradient(colors: [halo.opacity(0.30 + 0.35 * energy), halo.opacity(0)]), center: c, startRadius: r * 0.4, endRadius: r * 2.0))
 
-        // the liquid body: an edge that breathes at rest and ripples with the voice
+        // the liquid body: an edge that breathes at rest and swells softly with the voice.
+        // Mixed, drifting harmonics so it never settles into a regular shape.
         let speed = phase == .thinking ? 2.2 : (phase == .off ? 0.15 : 0.7)
+        func radius(_ a: Double) -> Double {
+            var w = 0.011 * sin(2 * a + t * speed) + 0.007 * sin(3 * a - t * speed * 1.3)
+            w += level * (0.020 * sin(3 * a + t * 4.3) + 0.013 * sin(5 * a - t * 5.1) + 0.009 * sin(2 * a + t * 2.2))
+            return r * (1 + w + 0.012 * sin(t * 1.2) + 0.035 * level)
+        }
         var edge = Path()
         let n = 120
         for k in 0...n {
             let a = Double(k) / Double(n) * 2 * .pi
-            // a near-perfect sphere at rest (a slow, barely-there breath), a soft swell with the voice
-            var w = 0.011 * sin(2 * a + t * speed) + 0.007 * sin(3 * a - t * speed * 1.3)
-            w += level * (0.032 * sin(4 * a + t * 5) + 0.016 * sin(6 * a - t * 6.5))
-            let rr = r * (1 + w + 0.012 * sin(t * 1.2) + 0.03 * level)
-            let p = pt(a, rr)
+            let p = pt(a, radius(a))
             if k == 0 { edge.move(to: p) } else { edge.addLine(to: p) }
         }
         edge.closeSubpath()
-        gc.fill(edge, with: .radialGradient(Gradient(stops: [
-            .init(color: hot, location: 0), .init(color: hot.opacity(0.9), location: 0.12),
-            .init(color: body.opacity(0.95), location: 0.45), .init(color: body.opacity(0.55), location: 0.85),
-            .init(color: body.opacity(0.35), location: 1)]), center: c, startRadius: 0, endRadius: r * 1.1))
 
-        // light swirling inside
-        var inside = glow
-        inside.clip(to: edge)
-        for k in 0..<3 {
-            let a = t * speed * (k % 2 == 0 ? 1 : -1) * (0.8 + 0.3 * Double(k)) + Double(k) * 2.1
-            let p = pt(a, r * 0.42)
-            let br = r * (0.55 + 0.1 * sin(t + Double(k)))
-            inside.fill(Path(ellipseIn: CGRect(x: p.x - br, y: p.y - br, width: br * 2, height: br * 2)), with: .radialGradient(
-                Gradient(colors: [hot.opacity(0.35 * energy + 0.1), hot.opacity(0)]), center: p, startRadius: 0, endRadius: br))
+        if theme.dots {
+            // Dot Matrix: the orb as a grid of lights, brightest at its heart, a wave of light
+            // passing through as he speaks
+            let step = max(4.0, r / 8.5)
+            let cols = Int((r * 1.2) / step) + 1
+            for i in -cols...cols {
+                for j in -cols...cols {
+                    let x = Double(i) * step, y = Double(j) * step
+                    let d = (x * x + y * y).squareRoot()
+                    let a = atan2(y, x)
+                    let edgeR = radius(a)
+                    guard d <= edgeR - step * 0.3 else { continue }
+                    let depth = 1 - d / edgeR                       // 1 at the heart, 0 at the rim
+                    let wave = 0.5 + 0.5 * sin(d / step * 0.9 - t * (2 + 6 * level))
+                    let swirl = 0.5 + 0.5 * sin(a * 2 + t * speed * 1.5)
+                    var v = 0.18 + 0.62 * pow(depth, 0.8) + 0.12 * swirl * energy + 0.25 * wave * level
+                    v = min(1, v)
+                    let dr = step * (0.16 + 0.24 * v)
+                    let p = CGPoint(x: c.x + x, y: c.y + y)
+                    gc.fill(Path(ellipseIn: CGRect(x: p.x - dr, y: p.y - dr, width: dr * 2, height: dr * 2)),
+                            with: .color((phase == .listening ? theme.you : hot).opacity(0.25 + 0.75 * v)))
+                }
+            }
+        } else {
+            gc.fill(edge, with: .radialGradient(Gradient(stops: [
+                .init(color: hot, location: 0), .init(color: hot.opacity(0.9), location: 0.12),
+                .init(color: body.opacity(0.95), location: 0.45), .init(color: body.opacity(0.55), location: 0.85),
+                .init(color: body.opacity(0.35), location: 1)]), center: c, startRadius: 0, endRadius: r * 1.1))
+
+            // light swirling inside
+            var inside = glow
+            inside.clip(to: edge)
+            for k in 0..<3 {
+                let a = t * speed * (k % 2 == 0 ? 1 : -1) * (0.8 + 0.3 * Double(k)) + Double(k) * 2.1
+                let p = pt(a, r * 0.42)
+                let br = r * (0.55 + 0.1 * sin(t + Double(k)))
+                inside.fill(Path(ellipseIn: CGRect(x: p.x - br, y: p.y - br, width: br * 2, height: br * 2)), with: .radialGradient(
+                    Gradient(colors: [hot.opacity(0.35 * energy + 0.1), hot.opacity(0)]), center: p, startRadius: 0, endRadius: br))
+            }
+            // a fresnel rim
+            gc.stroke(edge, with: .linearGradient(Gradient(colors: [hot.opacity(0.75), body.opacity(0.25), hot.opacity(0.4)]),
+                                                  startPoint: CGPoint(x: c.x - r, y: c.y - r), endPoint: CGPoint(x: c.x + r, y: c.y + r)), lineWidth: 1.2)
         }
-        // a fresnel rim
-        gc.stroke(edge, with: .linearGradient(Gradient(colors: [hot.opacity(0.75), body.opacity(0.25), hot.opacity(0.4)]),
-                                              startPoint: CGPoint(x: c.x - r, y: c.y - r), endPoint: CGPoint(x: c.x + r, y: c.y + r)), lineWidth: 1.2)
 
         // speaking: light rippling outwards
         if phase == .speaking {

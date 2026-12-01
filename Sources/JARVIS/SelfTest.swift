@@ -376,15 +376,10 @@ enum SelfTest {
         return pieces
     }
 
-    /// Asks for speech-recognition permission, but gives up after a few seconds (nobody can click
-    /// Allow on a test machine; if CI pre-approved it, the answer comes straight back).
+    /// Whether speech recognition is already permitted. Never asks: a permission prompt nobody
+    /// can answer would sit in front of everything and take the keyboard from the later tests.
     static func speechAllowed() async -> Bool {
-        if SFSpeechRecognizer.authorizationStatus() == .authorized { return true }
-        let done = Flag(), ok = Flag()
-        SFSpeechRecognizer.requestAuthorization { s in if s == .authorized { ok.set() }; done.set() }
-        let end = Date().addingTimeInterval(8)
-        while !done.value && Date() < end { await sleep(0.2) }
-        return ok.value
+        SFSpeechRecognizer.authorizationStatus() == .authorized
     }
 
     static func ears() async {

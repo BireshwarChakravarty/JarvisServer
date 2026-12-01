@@ -66,9 +66,18 @@ jobs:
         run: |
           APPBIN="$PWD/dist/JARVIS.app/Contents/MacOS/JARVIS"
           NOW=$(date +%s)
+          # whoever runs the tests is who macOS asks about: grant every process up the chain
+          # (the runner's agent has changed name before: provisioner, hosted-compute-agent, …)
+          CLIENTS="com.jarvisassistant.jarvis|0 $APPBIN|1 /bin/bash|1 /usr/local/opt/runner/provisioner/provisioner|1"
+          pid=$$
+          while [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+            exe=$(ps -o comm= -p "$pid" | sed 's/^ *//')
+            case "$exe" in /*) CLIENTS="$CLIENTS $exe|1"; echo "test runs under: $exe";; esac
+            pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
+          done
           for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
             for svc in kTCCServiceMicrophone kTCCServiceSpeechRecognition kTCCServiceAccessibility kTCCServicePostEvent kTCCServiceScreenCapture kTCCServiceCamera; do
-              for c in "com.jarvisassistant.jarvis|0" "$APPBIN|1" "/bin/bash|1" "/usr/local/opt/runner/provisioner/provisioner|1"; do
+              for c in $CLIENTS; do
                 client="${c%|*}"; type="${c##*|}"
                 sudo sqlite3 "$db" "INSERT OR REPLACE INTO access VALUES('$svc','$client',$type,2,4,1,NULL,NULL,0,'UNUSED',NULL,0,$NOW,NULL,NULL,'UNUSED',$NOW);" \
                   && echo "granted $svc → $client" || echo "couldn't write $db"

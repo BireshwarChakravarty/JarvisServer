@@ -19,6 +19,9 @@ struct Theme: Identifiable, Equatable {
 
     static func == (a: Theme, b: Theme) -> Bool { a.id == b.id }
 
+    /// Dot Matrix draws his core as a grid of lights.
+    var dots: Bool { id == "dotmatrix" }
+
     /// Text, at three strengths.
     var text: Color { Color.white.opacity(0.94) }
     var soft: Color { Color.white.opacity(0.62) }
