@@ -87,7 +87,7 @@ struct IslandView: View {
     var body: some View {
         let t = hud.theme
         HStack(spacing: 14) {
-            CoreView(theme: t, phase: hud.phase, levels: hud.levels, still: hud.still, instruments: false).frame(width: 40, height: 40)
+            CoreView(theme: t, phase: hud.phase, levels: hud.levels, still: hud.still, instruments: false).frame(width: 56, height: 56)
             VStack(alignment: .leading, spacing: 3) {
                 if let n = m.notice {
                     Text(n.0).font(Fonts.label(12)).foregroundStyle(t.you)

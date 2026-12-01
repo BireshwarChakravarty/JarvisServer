@@ -10,6 +10,8 @@ import SwiftUI
 /// JARVIS's settings, the standard macOS way: a sidebar of sections, each a native form.
 final class SettingsWindow {
     private var window: NSWindow?
+    /// The window itself (for the showcase).
+    var nsWindow: NSWindow? { window }
     private let conductor: Conductor
     private let hud: HUDModel
     private let onLook: () -> Void

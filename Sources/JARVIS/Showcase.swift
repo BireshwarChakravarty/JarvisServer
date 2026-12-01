@@ -70,7 +70,8 @@ enum Showcase {
         let settings = SettingsWindow(conductor: Conductor(), hud: HUDModel.sample(theme: .arc, phase: .idle), onLook: {})
         for pane in SettingsModel.Pane.allCases {
             settings.show(pane)
-            if let w = NSApp.windows.first(where: { $0.title == "JARVIS Settings" }) { await shot(w, "real-settings-\(pane.rawValue)") }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if let w = settings.nsWindow { await shot(w, "real-settings-\(pane.rawValue)") } else { print("showcase: no settings window for \(pane.rawValue)") }
         }
         // the island
         let hud = HUDModel.sample(theme: .arc, phase: .speaking)

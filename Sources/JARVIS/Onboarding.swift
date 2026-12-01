@@ -343,15 +343,18 @@ struct OnboardingView: View {
         ZStack {
             AmbientLight(theme: t, phase: m.corePhase).opacity(0.97)
             VStack(spacing: 0) {
-                progress(t).padding(.top, 44)
+                progress(t).padding(.top, 40)
                 ZStack {
-                    page(t)
+                    ViewThatFits(in: .vertical) {
+                        page(t).padding(.vertical, 24)
+                        ScrollView(.vertical) { page(t).padding(.vertical, 24) }.scrollIndicators(.automatic)
+                    }
                         .id(m.step)
                         .transition(.asymmetric(insertion: .offset(x: m.forward ? 36 : -36).combined(with: .opacity),
                                                 removal: .offset(x: m.forward ? -36 : 36).combined(with: .opacity)))
                 }
                 .frame(maxWidth: 680, maxHeight: .infinity)
-                footer(t).frame(maxWidth: 680).padding(.bottom, 34)
+                footer(t).frame(maxWidth: 680).padding(.top, 12).padding(.bottom, 30)
             }
             .padding(.horizontal, 40)
         }
@@ -430,7 +433,7 @@ struct OnboardingView: View {
 
     private func welcome(_ t: Theme) -> some View {
         VStack(spacing: 22) {
-            CoreView(theme: t, phase: m.corePhase, levels: m.levels, still: m.still, instruments: false).frame(width: 180, height: 180)
+            CoreView(theme: t, phase: m.corePhase, levels: m.levels, still: m.still, instruments: false).frame(width: 250, height: 250)
             Text("\(m.greetingWord).").font(Fonts.display(44)).foregroundStyle(t.text)
             Text("I'm JARVIS, your assistant on this Mac. Let's set things up. It takes about two minutes, and you can change any of it later.")
                 .font(Fonts.body(16)).foregroundStyle(t.soft).multilineTextAlignment(.center).lineSpacing(4).frame(maxWidth: 520)
@@ -441,16 +444,26 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 22) {
             title(t, "First, about you.", "So I know who I'm talking to.")
             card {
-                LabeledContent("Your name") { TextField("Optional", text: $m.name).textFieldStyle(.roundedBorder).frame(width: 260) }
-                LabeledContent("Call me") {
-                    Picker("", selection: $m.address) {
-                        Text("Sir").tag("sir")
-                        Text("Ma'am").tag("ma'am")
-                        if !m.name.trimmingCharacters(in: .whitespaces).isEmpty { Text(m.name.trimmingCharacters(in: .whitespaces)).tag(m.name.trimmingCharacters(in: .whitespaces)) }
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 14) {
+                    GridRow {
+                        Text("Your name").foregroundStyle(t.soft).gridColumnAlignment(.trailing)
+                        TextField("Optional", text: $m.name).textFieldStyle(.roundedBorder).frame(width: 280)
                     }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 260)
+                    GridRow {
+                        Text("Call me").foregroundStyle(t.soft)
+                        Picker("", selection: $m.address) {
+                            Text("Sir").tag("sir")
+                            Text("Ma'am").tag("ma'am")
+                            if !m.name.trimmingCharacters(in: .whitespaces).isEmpty { Text(m.name.trimmingCharacters(in: .whitespaces)).tag(m.name.trimmingCharacters(in: .whitespaces)) }
+                        }
+                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    }
+                    GridRow {
+                        Text("Your city").foregroundStyle(t.soft)
+                        TextField("For the weather", text: $m.city).textFieldStyle(.roundedBorder).frame(width: 280)
+                    }
                 }
-                LabeledContent("Your city") { TextField("For the weather", text: $m.city).textFieldStyle(.roundedBorder).frame(width: 260) }
+                .font(Fonts.body(14))
             }
             HStack(spacing: 12) {
                 Text("“\(m.greetingWord), \(m.address). It's clear in \(m.city.isEmpty ? "your city" : m.city), and your day looks light.”")
@@ -475,7 +488,7 @@ struct OnboardingView: View {
                     } label: {
                         VStack(spacing: 10) {
                             CoreView(theme: th, phase: on ? .speaking : .idle, levels: { (0.3, 0.45) }, still: m.still, instruments: false)
-                                .frame(width: 96, height: 96)
+                                .frame(width: 120, height: 120)
                             Text(th.name).font(Fonts.label(13)).foregroundStyle(t.text)
                             Text(th.blurb).font(Fonts.body(11)).foregroundStyle(t.faint).multilineTextAlignment(.center).frame(height: 30, alignment: .top)
                         }
@@ -497,7 +510,7 @@ struct OnboardingView: View {
                 Text("Natural").tag("gemini")
                 Text("On-device").tag("local")
             }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 300)
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
             card {
                 if m.voiceMode == "gemini" {
                     Text("Google's Gemini: a warm, human voice and quick back-and-forth. It needs a free key and the internet.")
@@ -581,14 +594,17 @@ struct OnboardingView: View {
     }
 
     private func permissions(_ t: Theme) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             title(t, "What I may use.", "Each is asked once and used only for what it says. Only the first two matter to begin with.")
-            card {
+            VStack(spacing: 0) {
                 ForEach(Array(Perm.allCases.enumerated()), id: \.element) { i, p in
                     if i > 0 { Divider().overlay(Color.white.opacity(0.06)) }
-                    permRow(t, p)
+                    permRow(t, p).padding(.vertical, 7)
                 }
             }
+            .padding(.horizontal, 18).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.05)))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
             Text("If macOS asks to Quit & Reopen JARVIS after you allow something, that's expected: he'll come back to this step.")
                 .font(Fonts.body(12)).foregroundStyle(t.faint)
         }
@@ -616,7 +632,7 @@ struct OnboardingView: View {
 
     private func tryIt(_ t: Theme) -> some View {
         VStack(spacing: 20) {
-            CoreView(theme: t, phase: m.corePhase, levels: m.levels, still: m.still, instruments: false).frame(width: 170, height: 170)
+            CoreView(theme: t, phase: m.corePhase, levels: m.levels, still: m.still, instruments: false).frame(width: 236, height: 236)
             if m.heardIt {
                 Label("Perfect. I heard you.", systemImage: "checkmark.circle.fill").font(Fonts.display(28)).foregroundStyle(t.text)
             } else if m.perms[.microphone] == false {

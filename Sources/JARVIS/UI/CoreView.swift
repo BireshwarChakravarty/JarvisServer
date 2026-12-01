@@ -78,14 +78,17 @@ private struct Orb {
     }
 
     func draw() {
-        let r = R * (instruments ? 0.46 : 0.80)
+        // without rings the orb is a little larger, but its glow must still fade out inside the frame
+        // (anything drawn past the edge is cut off square)
+        let r = R * (instruments ? 0.46 : 0.56)
         let (hot, body, halo) = theme.core(phase)
         var glow = gc
         glow.blendMode = .plusLighter
 
         // the halo
-        glow.fill(Path(ellipseIn: ring(r * 2.0)), with: .radialGradient(
-            Gradient(colors: [halo.opacity(0.30 + 0.35 * energy), halo.opacity(0)]), center: c, startRadius: r * 0.4, endRadius: r * 2.0))
+        let haloR = min(r * 2.0, R)
+        glow.fill(Path(ellipseIn: ring(haloR)), with: .radialGradient(
+            Gradient(colors: [halo.opacity(0.30 + 0.35 * energy), halo.opacity(0)]), center: c, startRadius: r * 0.4, endRadius: haloR))
 
         // the liquid body: an edge that breathes at rest and swells softly with the voice.
         // Mixed, drifting harmonics so it never settles into a regular shape.
@@ -152,7 +155,7 @@ private struct Orb {
         if phase == .speaking {
             for k in 0..<3 {
                 let f = (t * 0.7 + Double(k) / 3).truncatingRemainder(dividingBy: 1)
-                glow.stroke(Path(ellipseIn: ring(r * (1.05 + 0.35 * f))), with: .color(theme.his.opacity((1 - f) * (0.15 + 0.4 * level))), lineWidth: 1.2)
+                glow.stroke(Path(ellipseIn: ring(min(R - 1, r * (1.05 + 0.35 * f)))), with: .color(theme.his.opacity((1 - f) * (0.15 + 0.4 * level))), lineWidth: 1.2)
             }
         }
 

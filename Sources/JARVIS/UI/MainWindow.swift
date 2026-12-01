@@ -126,13 +126,20 @@ struct MainView: View {
                         .animation(.spring(response: 0.9, dampingFraction: 0.8), value: settled)
                         .padding(.top, 30)
                     status(t).padding(.top, 6)
+                    // a waiting question takes this place; what was said steps aside for it
                     dialogue(t).padding(.top, 12)
+                        .opacity(hud.question == nil ? 1 : 0)
                     Spacer(minLength: 0)
                     commandBar(t).padding(.bottom, 22)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if let q = hud.question { confirm(t, q).transition(.opacity.combined(with: .scale(scale: 0.97))) }
                 if ui.historyOpen {
+                    // the rest steps back; a click outside closes it
+                    Color.black.opacity(0.45).ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture { ui.historyOpen = false }
+                        .transition(.opacity)
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
                         HistoryDrawer(history: history, theme: t, query: $ui.historyQuery, still: hud.still) { ui.historyOpen = false }
@@ -466,7 +473,7 @@ struct HistoryDrawer: View {
                 }
             }
         }
-        .background(t.ink.opacity(0.97))
+        .background(Color(white: 0.055).overlay(t.ink.opacity(0.6)))
         .overlay(alignment: .leading) { Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1) }
     }
 
