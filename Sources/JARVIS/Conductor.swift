@@ -783,7 +783,9 @@ final class Conductor {
         Risky actions are confirmed with the user by the tools themselves; don't ask twice.
         To do something in an app for the user ("do it for me"): ui_look at the app first, act one step at a time with ui_click, ui_type, \
         ui_key and ui_menu, and ui_look again after each step to check it worked. Prefer menus and keyboard shortcuts to hunting for buttons. \
-        Never type passwords. For "what's on my screen" or an error the user sees, use read_screen (and Read the screenshot file it gives you).
+        Never type passwords. For "what's on my screen" or an error the user sees, use read_screen (and Read the screenshot file it gives you). \
+        For "read this document", "summarise this", "what does this contract say" or anything longer than one screen, use read_document: it reads the whole file \
+        behind the front window (or a path you give it). Answer about the whole document, briefly, unless asked for detail.
         Your working folder is for scratch files only.
         What you know about the user:\(memoryNote)
         """

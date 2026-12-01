@@ -166,6 +166,8 @@ public enum Tools {
         // the screen and other apps ("read my screen", "do it for me")
         ToolSpec("read_screen", "Read what's on the screen: the front window's text (or the whole screen). For the brain, a screenshot file is saved too.",
                  params: ["whole_screen": bool("The whole screen rather than the front window")]),
+        ToolSpec("read_document", "Read a whole document, not just what's on screen: the file behind the front window (Preview, Pages, Word, TextEdit…) or a file you name. PDFs (scans too), Word, RTF, text, Pages/Numbers/Keynote, images.",
+                 params: ["path": str("Optional: a file path instead of the front window's document")], audience: .brainOnly),
         ToolSpec("ui_look", "List the controls in an app's front window (buttons, fields, menus' targets), numbered #1, #2… Always look before acting.",
                  params: ["app": str("App name; omit for the frontmost app")], audience: .brainOnly),
         ToolSpec("ui_click", "Press a control by its number from ui_look (\"#12\") or its label. Buttons like Delete, Send or Buy are confirmed with the user first.",

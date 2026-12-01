@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkey.handlers[2] = { [weak bar] in bar?.toggle() }
         menuBar?.openCommandBar = { [weak bar] in bar?.show() }
         applyLook()
+        DocumentReader.FrontApp.shared.start()
         let needsSetup = !Settings.shared.onboarded
         conductor.start(hearing: !needsSetup)
         Camera.shared.onPresence = { [weak self] e in self?.conductor.presence(e) }

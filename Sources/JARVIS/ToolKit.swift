@@ -160,6 +160,24 @@ final class ToolKit {
             let r = try await ScreenReader.read(wholeScreen: a["whole_screen"]?.bool ?? false)
             let text = r.lines.joined(separator: "\n")
             return "\(r.app)\(r.title.isEmpty ? "" : " — \(r.title)"):\n\(text.prefix(5000))\n\n(Screenshot saved at \(r.imagePath); the brain can Read it to see the layout.)"
+        case "read_document":
+            if let p = a["path"]?.string, !p.isEmpty {
+                return DocumentReader.describe(try DocumentReader.read(URL(fileURLWithPath: (p as NSString).expandingTildeInPath)))
+            }
+            switch DocumentReader.frontSource() {
+            case .file(let url):
+                return DocumentReader.describe(try DocumentReader.read(url))
+            case .web(let address, let title):
+                if address.lowercased().hasSuffix(".pdf"), let url = URL(string: address) {
+                    let (data, _) = try await URLSession.shared.data(from: url)
+                    let local = AppInfo.support.appendingPathComponent("Brain/web-document.pdf")
+                    try data.write(to: local)
+                    return DocumentReader.describe(try DocumentReader.read(local))
+                }
+                return "The front window is a web page, “\(title)”: \(address). Fetch that address to read the whole page."
+            case .none(let why):
+                throw Problem(why)
+            }
         case "ui_look":
             return try await MainActor.run { try UIControl.shared.look(app: a["app"]?.string) }
         case "ui_click":

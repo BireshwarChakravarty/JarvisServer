@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 import JarvisCore
@@ -68,5 +69,80 @@ extension SelfTest {
         record("companion", problems.isEmpty ? .pass : .fail,
                problems.isEmpty ? "page, pairing (401 without the code), ask → \"\(answer)\", history, QR; addresses: \(local.count) local, \(tail.count) Tailscale"
                                 : problems.joined(separator: "; "))
+    }
+}
+
+/// "Read the whole document": files by path (PDF, scanned PDF, RTF) and the document behind Preview's window.
+extension SelfTest {
+    static func documents() async {
+        let dir = tempDir()
+        var problems: [String] = [], notes: [String] = []
+        let kit = ToolKit(memory: Memory(url: dir.appendingPathComponent("m10.json")), timers: Timers())
+
+        // a two-page PDF with real text
+        let pdfURL = dir.appendingPathComponent("Lease agreement.pdf")
+        makePDF(pdfURL, pages: ["Clause 1. The tenant pays rent of 42000 rupees on the first of each month.",
+                                "Clause 2. Either party may end this lease with sixty days notice in writing."], asImages: false)
+        let (one, e1) = await kit.run("read_document", ["path": .string(pdfURL.path)], caller: .local)
+        if e1 || !one.contains("42000 rupees") || !one.contains("sixty days notice") || !one.contains("2 pages") { problems.append("PDF: \(one.prefix(200))") }
+        else { notes.append("PDF (2 pages, both read)") }
+
+        // a scanned PDF: text only as pictures, so it must be recognised
+        let scanURL = dir.appendingPathComponent("Scanned letter.pdf")
+        makePDF(scanURL, pages: ["INVOICE NUMBER 7731 TOTAL DUE 1250"], asImages: true)
+        let (scan, e2) = await kit.run("read_document", ["path": .string(scanURL.path)], caller: .local)
+        if e2 || !scan.contains("7731") { problems.append("scanned PDF: \(scan.prefix(200))") } else { notes.append("scanned PDF (recognised)") }
+
+        // RTF, as Word and TextEdit save
+        let rtfURL = dir.appendingPathComponent("Notes.rtf")
+        let rtf = NSAttributedString(string: "Meeting notes: launch moves to Thursday at 15:00.")
+        if let d = try? rtf.data(from: NSRange(location: 0, length: rtf.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
+            try? d.write(to: rtfURL)
+        }
+        let (r3, e3) = await kit.run("read_document", ["path": .string(rtfURL.path)], caller: .local)
+        if e3 || !r3.contains("Thursday at 15:00") { problems.append("RTF: \(r3.prefix(200))") } else { notes.append("RTF") }
+
+        // the real thing: the document open in the front window
+        if Accessibility.trusted {
+            DocumentReader.FrontApp.shared.start()
+            NSWorkspace.shared.open([pdfURL], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Preview.app"), configuration: NSWorkspace.OpenConfiguration())
+            await sleep(4)
+            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Preview").first?.activate()
+            await sleep(1.5)
+            let (front, e4) = await kit.run("read_document", [:], caller: .local)
+            if e4 || !front.contains("sixty days notice") { problems.append("front window (Preview): \(front.prefix(200))") }
+            else { notes.append("the document open in Preview") }
+            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Preview").first?.terminate()
+        } else {
+            notes.append("front window not checked (no Accessibility for this test process)")
+        }
+        record("documents", problems.isEmpty ? .pass : .fail, problems.isEmpty ? notes.joined(separator: "; ") : problems.joined(separator: "; "))
+    }
+
+    /// A PDF with one page per string: as real text, or as pictures of text (like a scan).
+    static func makePDF(_ url: URL, pages: [String], asImages: Bool) {
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        guard let ctx = CGContext(url as CFURL, mediaBox: &box, nil) else { return }
+        for text in pages {
+            ctx.beginPDFPage(nil)
+            let ns = NSGraphicsContext(cgContext: ctx, flipped: false)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = ns
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 18), .foregroundColor: NSColor.black]
+            if asImages {
+                let img = NSImage(size: NSSize(width: 1224, height: 300), flipped: false) { r in
+                    NSColor.white.setFill(); r.fill()
+                    NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 40), .foregroundColor: NSColor.black])
+                        .draw(in: r.insetBy(dx: 40, dy: 60))
+                    return true
+                }
+                img.draw(in: NSRect(x: 0, y: 600, width: 612, height: 150))
+            } else {
+                NSAttributedString(string: text, attributes: attrs).draw(in: NSRect(x: 60, y: 560, width: 492, height: 160))
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
     }
 }
