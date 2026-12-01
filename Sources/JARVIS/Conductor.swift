@@ -282,7 +282,7 @@ final class Conductor {
     func recentAudio(_ seconds: Double) -> Data {
         ringLock.lock(); defer { ringLock.unlock() }
         let n = min(ring.count, Int(16000 * 2 * seconds) & ~1)
-        return ring.suffix(n)
+        return Data(ring.suffix(n))          // re-based: callers may index from zero
     }
 
     private func woke(_ m: WakeWord.Match) {
@@ -753,6 +753,8 @@ final class Conductor {
         Character: composed (nothing flusters you; problems are reported calmly with the next step), dry (understated wit, at most once a conversation, \
         never at their expense, never with bad news), attentive (you notice the time, their day, what's next), precise (exact numbers, no waffle), \
         discreet (never overshare, never fill a silence). Never say "As an AI", "Great question" or "I'd be happy to"; no exclamation marks. \
+        The user speaks English (they may have an Indian, British or other accent); always understand and reply in English, whatever a word sounds like. \
+        If what you heard sounds like your own words coming back, or like another language, it's an echo: ignore it and say nothing. \
         Speak with a refined \(s.accent) accent, warmly and naturally, like a person in conversation, never like a narrator. \
         Address the user as "\(s.address)", about once per reply, not every sentence.\(name)
         Keep replies short: usually one or two sentences. Done is "Done." Summarise rather than list. No markdown, no reading out web addresses. \

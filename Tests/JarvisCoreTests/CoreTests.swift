@@ -545,4 +545,49 @@ final class ShortcutMatchTests: XCTestCase {
         let wav = Earcon.done.wav(.glass)
         XCTAssertEqual(String(data: wav.prefix(4), encoding: .ascii), "RIFF")
     }
+
+    // MARK: conversation audio (the 5.1.2 crash, and him hearing himself)
+
+    func testChunksOfASliceDontCrash() {
+        let big = Data((0..<10_000).map { UInt8($0 % 251) })
+        let slice = big.suffix(3_210)                 // indices start at 6790, as the rolling buffer's do
+        XCTAssertNotEqual(slice.startIndex, 0)
+        let parts = Live.chunks(slice, size: 1_000)
+        XCTAssertEqual(parts.map(\.count), [1_000, 1_000, 1_000, 210])
+        XCTAssertEqual(parts.reduce(Data(), +), Data(slice))
+        var trimmed = big
+        trimmed.removeFirst(4_321)                    // removeFirst also leaves non-zero indices
+        XCTAssertEqual(Live.chunks(trimmed, size: 4_000).reduce(Data(), +), Data(trimmed))
+        XCTAssertTrue(Live.chunks(Data(), size: 100).isEmpty)
+    }
+
+    func testEchoGateIgnoresHisOwnVoiceButLetsYouInterrupt() {
+        var g = EchoGate()
+        var t = 0.0
+        func step(_ rms: Double, playing: Bool) -> Bool { t += 0.08; return g.pass(rms: rms, playing: playing, now: t) }
+        // nobody speaking, he isn't talking: everything passes
+        XCTAssertTrue(step(0.01, playing: false))
+        // he speaks; the leftover echo after cancellation never gets through
+        for _ in 0..<40 { XCTAssertFalse(step(0.02 + 0.01 * sin(t * 9), playing: true)) }
+        // nor straight after he stops, while the room's echo dies away
+        XCTAssertFalse(step(0.025, playing: false))
+        // a single click isn't a barge-in
+        t += 1; for _ in 0..<5 { _ = step(0.02, playing: true) }
+        XCTAssertFalse(step(0.3, playing: true))
+        XCTAssertFalse(step(0.02, playing: true))
+        // you talking over him, clearly louder than his echo: through after two loud chunks
+        XCTAssertFalse(step(0.15, playing: true))
+        XCTAssertTrue(step(0.16, playing: true))
+        XCTAssertTrue(step(0.12, playing: true))
+        // short pauses between your words stay open
+        XCTAssertTrue(step(0.02, playing: true))
+        XCTAssertTrue(step(0.14, playing: true))
+        // well after he has finished, you're heard as normal
+        t += 2
+        XCTAssertTrue(step(0.05, playing: false))
+        // loudness of 16-bit audio
+        var loud = Data(); for k in 0..<1600 { let v = Int16(16000 * sin(Double(k) / 5)); loud.append(UInt8(truncatingIfNeeded: v)); loud.append(UInt8(truncatingIfNeeded: v >> 8)) }
+        XCTAssertEqual(EchoGate.rms(pcm16: loud), 0.345, accuracy: 0.02)
+        XCTAssertEqual(EchoGate.rms(pcm16: Data(count: 320)), 0)
+    }
 }

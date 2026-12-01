@@ -36,6 +36,8 @@ final class LiveConversation {
 
     private let micLock = NSLock()
     private var pendingAudio = Data()
+    /// Keeps him from hearing (and answering) his own voice.
+    private var gate = EchoGate()
     private var lastActivity = Date()
     private var modelSpeaking = false
     private var idleTimer: Timer?
@@ -136,12 +138,15 @@ final class LiveConversation {
     /// Microphone audio (16-bit, 16 kHz), from the audio thread.
     func feed(_ pcm16: Data) {
         guard !ended else { return }
-        // without echo cancellation he'd hear himself and interrupt; hold the mic while he speaks
-        if !audio.echoCancelling && audio.isPlaying { return }
+        let rms = EchoGate.rms(pcm16: pcm16)
+        let playing = audio.isPlaying || modelSpeaking
         micLock.lock()
+        // while he speaks, only you talking clearly over him gets through; otherwise silence goes instead
+        let through = gate.pass(rms: rms, playing: playing, now: Date().timeIntervalSinceReferenceDate)
+        let chunk = through ? pcm16 : Data(count: pcm16.count)
         if ready, let s = socket {
             micLock.unlock()
-            s.send(Live.audio(pcm16))
+            s.send(Live.audio(chunk))
         } else {
             pendingAudio.append(pcm16)
             if pendingAudio.count > 16000 * 2 * 12 { pendingAudio.removeFirst(pendingAudio.count - 16000 * 2 * 12) }
@@ -155,12 +160,7 @@ final class LiveConversation {
         pendingAudio = Data()
         micLock.unlock()
         guard let s = socket, !d.isEmpty else { return }
-        let chunk = 16000 * 2 / 10               // 100 ms pieces
-        var i = 0
-        while i < d.count {
-            s.send(Live.audio(d.subdata(in: i..<min(d.count, i + chunk))))
-            i += chunk
-        }
+        for piece in Live.chunks(d, size: 16000 * 2 / 10) { s.send(Live.audio(piece)) }    // 100 ms pieces
     }
 
     // MARK: events

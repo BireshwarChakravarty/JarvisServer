@@ -7,6 +7,12 @@ Release numbers are MAJOR.MINOR from the `VERSION` file plus the number of commi
 (`scripts/version.sh`); the running version is at the top of the menu-bar menu. The 30 builds published
 between 14 and 23 November 2026 count as 1.0 to 1.30; everything below "2.0" is from that series.
 
+## 5.1.4: no more crash on "Jarvis", and he no longer hears himself
+
+- Fixed the crash when a Gemini conversation started, found from the crash report on macOS 27.3. The audio from the moment you said "Jarvis" was cut into pieces by position, but that audio is a slice of a larger buffer whose positions don't start at zero, so a piece could fall outside it. It's now cut safely, and a unit test covers exactly that case.
+- He no longer answers his own voice. While he speaks, and briefly after, only you talking clearly louder than his echo gets through to Gemini; otherwise silence is sent in its place. You can still interrupt him; the leftover echo of his voice can't. Unit-tested: echo never passes, a click doesn't count, your voice does.
+- He's told you speak English and to ignore anything that sounds like his own words coming back. Before, his echo was being transcribed as Spanish.
+
 ## 5.1.3: Accessibility and Screen Recording "Allow" always works
 
 - macOS shows its own prompt for these only the first time an app asks, so a second click on Allow did nothing. Allow now also opens the right page in System Settings every time.
