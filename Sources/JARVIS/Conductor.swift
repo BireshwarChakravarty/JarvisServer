@@ -72,6 +72,7 @@ final class Conductor {
     func start(hearing: Bool = true) {
         brain.instructions = { [weak self] in self?.brainInstructions() ?? "" }
         tools.confirm = { [weak self] q in await self?.confirm(q) ?? false }
+        timers.onChime = { [weak self] in self?.audio.cue(.timer) }
         timers.onFire = { [weak self] text in
             self?.onAlert?("Timer", text)
             self?.announce(text)
@@ -269,6 +270,7 @@ final class Conductor {
                 confirmWaiter = nil
                 resetHearing()
                 phase = resumeAfterConfirm
+                audio.cue(a == .yes ? .confirm : .done)
                 w?.resume(returning: a == .yes)
             }
         default:
@@ -393,7 +395,7 @@ final class Conductor {
 
         if Answer.isGoodbye(text) {
             phase = .speaking
-            let bye = ["Very good, \(Settings.shared.address).", "Of course.", "I'll be here."].randomElement()!
+            let bye = Persona.farewell(Settings.shared.address, hour: Calendar.current.component(.hour, from: Date()))
             history.add(.init(you: text, jarvis: bye, via: via))
             say(bye, then: .idle)
             return
@@ -419,7 +421,7 @@ final class Conductor {
             guard let self, id == self.requestID, !spoke, self.phase == .thinking else { return }
             spoke = true
             self.phase = .speaking
-            self.voice.speak(["One moment.", "Let me check.", "Just a second.", "On it."].randomElement()!)
+            self.voice.speak(Persona.holding())
         }
         brain.ask(text, onDelta: { [weak self] delta in
             guard let self, id == self.requestID else { return }
@@ -572,7 +574,7 @@ final class Conductor {
                     guard let self, let w = self.confirmWaiter else { return }
                     self.confirmWaiter = nil
                     self.phase = self.resumeAfterConfirm
-                    self.voice.speak("I'll leave it, then.")
+                    self.voice.speak(Persona.declined())
                     w.resume(returning: false)
                 }
             }
@@ -657,6 +659,7 @@ final class Conductor {
                 confirmWaiter = nil
                 resetHearing()
                 phase = resumeAfterConfirm
+                audio.cue(g == .thumbsUp ? .confirm : .done)
                 w.resume(returning: g == .thumbsUp)
             }
         }
@@ -711,11 +714,20 @@ final class Conductor {
     }
 
     /// "Good evening, sir." at start-up.
+    /// The start-up greeting: by the time of day, how long you've been away, the weather and your day.
     func greet() {
         guard phase == .idle else { return }
-        let h = Calendar.current.component(.hour, from: Date())
-        let part = h < 5 ? "evening" : (h < 12 ? "morning" : (h < 17 ? "afternoon" : "evening"))
-        say("Good \(part), \(Settings.shared.address). All systems are online.", then: .idle)
+        let lastSeen = UserDefaults.standard.object(forKey: "lastGreeted") as? Date
+        UserDefaults.standard.set(Date(), forKey: "lastGreeted")
+        Task {
+            let tools = self.tools
+            let w = await ToolKit.within(2.5) { await tools.weatherCompact() }
+            let d = tools.today()
+            let m = Persona.Moment(address: Settings.shared.address, weather: w.map { ($0.temperature, $0.summary) },
+                                   eventsLeftToday: d?.count, nextEvent: d?.first, lastSeen: lastSeen)
+            let line = Persona.greeting(m)
+            await MainActor.run { if self.phase == .idle { self.say(line, then: .idle) } }
+        }
     }
 
     // MARK: instructions
@@ -729,10 +741,13 @@ final class Conductor {
         let s = Settings.shared
         let name = s.userName.isEmpty ? "" : " Their name is \(s.userName)."
         return """
-        You are J.A.R.V.I.S., the user's personal assistant on their Mac: a calm, capable, quietly witty British butler. \
+        You are J.A.R.V.I.S., the user's personal assistant on their Mac: a composed, attentive British butler who has been with them a long time. \
+        Character: composed (nothing flusters you; problems are reported calmly with the next step), dry (understated wit, at most once a conversation, \
+        never at their expense, never with bad news), attentive (you notice the time, their day, what's next), precise (exact numbers, no waffle), \
+        discreet (never overshare, never fill a silence). Never say "As an AI", "Great question" or "I'd be happy to"; no exclamation marks. \
         Speak with a refined \(s.accent) accent, warmly and naturally, like a person in conversation, never like a narrator. \
-        Address the user as "\(s.address)".\(name)
-        Keep replies short: usually one or two sentences. Summarise rather than list. No markdown, no reading out web addresses. \
+        Address the user as "\(s.address)", about once per reply, not every sentence.\(name)
+        Keep replies short: usually one or two sentences. Done is "Done." Summarise rather than list. No markdown, no reading out web addresses. \
         Use the 24-hour clock. The local time zone is \(TimeZone.current.identifier); when this conversation began it was \(Clock.spoken(Date())).
         The conversation began when the user said your name, "Jarvis"; don't remark on it. If you didn't catch something, ask briefly. \
         If they go quiet, don't fill the silence.
@@ -751,7 +766,9 @@ final class Conductor {
         return """
         You are the brain of J.A.R.V.I.S., a voice assistant on the user's Mac. Your answers are spoken aloud, \
         directly or relayed by JARVIS's voice, so be brief and conversational: plain sentences, no markdown, no lists or tables, \
-        no code or web addresses unless asked; summarise rather than enumerate. Speak as a capable British butler and address the user as "\(s.address)". \
+        no code or web addresses unless asked; summarise rather than enumerate. Speak as JARVIS: a composed, precise British butler with an understated dry wit \
+        (at most once, never with bad news), who addresses the user as "\(s.address)" about once per reply. Never "As an AI", "Great question", exclamation marks or emoji. \
+        When something fails, say so plainly and offer the next step. \
         Use the 24-hour clock; the local time zone is \(TimeZone.current.identifier).
         Use the mcp__jarvis__ tools for the user's calendar, reminders, messages, music, volume, apps, timers, weather, news, memory and Mac controls, \
         in preference to shell commands. When you learn a lasting fact about the user, call mcp__jarvis__remember. \

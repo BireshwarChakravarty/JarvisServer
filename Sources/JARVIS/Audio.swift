@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import JarvisCore
 
 /// The one audio engine everything shares: the microphone in, JARVIS's voice out.
 ///
@@ -13,6 +14,9 @@ final class AudioEngine {
 
     let engine = AVAudioEngine()
     let player = AVAudioPlayerNode()
+    /// Interface sounds: a separate channel, so a chime never counts as his voice.
+    let sfx = AVAudioPlayerNode()
+    private var fallbackPlayers: [AVAudioPlayer] = []
     let micFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: AudioEngine.micRate, channels: 1, interleaved: false)!
     let playFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: AudioEngine.playRate, channels: 1, interleaved: false)!
 
@@ -69,7 +73,8 @@ final class AudioEngine {
             }
         }
         if player.engine == nil { engine.attach(player) }
-        engine.connect(player, to: engine.mainMixerNode, format: playFormat)
+        if sfx.engine == nil { engine.attach(sfx) }
+        connectPlayers()
         installTap()
         engine.prepare()
         do {
@@ -82,12 +87,13 @@ final class AudioEngine {
             engine.stop()
             try? input.setVoiceProcessingEnabled(false)
             echoCancelling = false
-            engine.connect(player, to: engine.mainMixerNode, format: playFormat)
+            connectPlayers()
             installTap()
             engine.prepare()
             try engine.start()
         }
         player.play()
+        sfx.play()
         running = true
         if observer == nil {
             observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
@@ -113,11 +119,12 @@ final class AudioEngine {
         micConverter = nil
         running = false
         do {
-            engine.connect(player, to: engine.mainMixerNode, format: playFormat)
+            connectPlayers()
             installTap()
             engine.prepare()
             try engine.start()
             player.play()
+            sfx.play()
             running = true
         } catch {
             Log.error("audio", "couldn't restart after the device change: \(error.localizedDescription)")
@@ -271,36 +278,45 @@ final class AudioEngine {
         playConverters.removeAll()
     }
 
-    enum Cue { case wake, done, thinking, error }
+    enum Cue {
+        case wake, done, thinking, error, confirm, timer
+        var earcon: Earcon {
+            switch self {
+            case .wake: return .wake
+            case .done: return .done
+            case .thinking: return .thinking
+            case .error: return .error
+            case .confirm: return .confirm
+            case .timer: return .timer
+            }
+        }
+    }
 
-    /// Interface sounds (Settings › General can turn them off).
+    private func connectPlayers() {
+        engine.connect(player, to: engine.mainMixerNode, format: playFormat)
+        engine.connect(sfx, to: engine.mainMixerNode, format: playFormat)
+    }
+
+    /// JARVIS's own interface sounds, in the current theme's family (Settings can turn them off).
+    /// The timer always sounds: it's the point of a timer.
     func cue(_ c: Cue) {
-        guard Settings.shared.sounds else { return }
-        switch c {
-        case .wake: tones([880, 1320], length: 0.09, volume: 0.18)
-        case .done: tones([1320, 880], length: 0.08, volume: 0.12)
-        case .thinking: tones([660], length: 0.05, volume: 0.07)
-        case .error: tones([440, 330], length: 0.14, volume: 0.15)
+        guard Settings.shared.sounds || c == .timer else { return }
+        let family = Earcon.Family(theme: Settings.shared.theme)
+        if running {
+            let samples = c.earcon.render(family, rate: AudioEngine.playRate)
+            guard let buf = AVAudioPCMBuffer(pcmFormat: playFormat, frameCapacity: AVAudioFrameCount(samples.count)) else { return }
+            buf.frameLength = AVAudioFrameCount(samples.count)
+            samples.withUnsafeBufferPointer { src in buf.floatChannelData![0].update(from: src.baseAddress!, count: samples.count) }
+            sfx.scheduleBuffer(buf, completionHandler: nil)
+            if !sfx.isPlaying { sfx.play() }
+        } else if let p = try? AVAudioPlayer(data: c.earcon.wav(family)) {
+            // before the microphone is set up (the first-run setup), play it directly
+            fallbackPlayers.removeAll { !$0.isPlaying }
+            fallbackPlayers.append(p)
+            p.play()
         }
     }
 
     /// Kept for callers that just want the listening chime.
     func chime(up: Bool = true) { cue(up ? .wake : .done) }
-
-    private func tones(_ notes: [Double], length: Double, volume: Double) {
-        let sr = AudioEngine.playRate
-        let noteLen = Int(sr * length)
-        let total = noteLen * notes.count
-        guard total > 0, let buf = AVAudioPCMBuffer(pcmFormat: playFormat, frameCapacity: AVAudioFrameCount(total)) else { return }
-        buf.frameLength = AVAudioFrameCount(total)
-        let p = buf.floatChannelData![0]
-        for (k, f) in notes.enumerated() {
-            for i in 0..<noteLen {
-                let t = Double(i) / sr
-                let env = min(1, Double(i) / 200) * max(0, 1 - Double(i) / Double(noteLen))
-                p[k * noteLen + i] = Float(sin(2 * .pi * f * t) * volume * env)
-            }
-        }
-        play(buffer: buf)
-    }
 }

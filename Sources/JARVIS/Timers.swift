@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import JarvisCore
 
 /// Countdown timers and alarms. They ring with a sound and JARVIS says what finished; alarms are
 /// saved, so they survive a restart.
@@ -9,12 +10,15 @@ final class Timers {
         let label: String
         let fireAt: Date
         let isAlarm: Bool
+        var seconds: Int? = nil
     }
 
     private(set) var items: [Item] = []
     private var timers: [UUID: Timer] = [:]
     /// Called on the main queue when one goes off, with what to say.
     var onFire: ((String) -> Void)?
+    /// Plays the timer's sound (set by the app, so it's JARVIS's own).
+    var onChime: (() -> Void)?
     private let url = AppInfo.support.appendingPathComponent("timers.json")
 
     init() {
@@ -27,7 +31,7 @@ final class Timers {
 
     @discardableResult
     func add(seconds: Int, label: String?) -> String {
-        let item = Item(id: UUID(), label: (label?.isEmpty == false ? label! : Timers.length(seconds)), fireAt: Date().addingTimeInterval(TimeInterval(seconds)), isAlarm: false)
+        let item = Item(id: UUID(), label: (label?.isEmpty == false ? label! : Timers.length(seconds)), fireAt: Date().addingTimeInterval(TimeInterval(seconds)), isAlarm: false, seconds: seconds)
         schedule(item)
         return "Timer set: \(Timers.length(seconds))\(label.map { " for \($0)" } ?? ""), ending at \(Clock.time(item.fireAt))."
     }
@@ -76,12 +80,11 @@ final class Timers {
         timers[item.id] = nil
         items.removeAll { $0.id == item.id }
         save()
-        for k in 0..<3 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) * 0.9) { NSSound(named: "Glass")?.play() }
-        }
+        onChime?()
         let a = Settings.shared.address
-        let text = item.isAlarm ? "It's \(Clock.time(item.fireAt)), \(a). Your \(item.label == "alarm" ? "alarm" : item.label + " alarm")."
-            : "\(a.prefix(1).uppercased() + a.dropFirst()), your \(item.label) timer is done."
+        let auto = item.seconds.map { item.label == Timers.length($0) } ?? false
+        let text = item.isAlarm ? Persona.alarm(label: item.label, at: Clock.time(item.fireAt), address: a)
+            : Persona.timerDone(label: auto ? "timer" : item.label, minutes: item.seconds.map { $0 >= 60 ? $0 / 60 : 0 }, address: a)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { self.onFire?(text) }
     }
 

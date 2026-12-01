@@ -498,4 +498,51 @@ final class ShortcutMatchTests: XCTestCase {
         XCTAssertEqual(ShortcutMatch.best("movie time", among: names), "Movie Time")
         XCTAssertNil(ShortcutMatch.best("order a pizza", among: names))
     }
+
+    // MARK: persona
+
+    func testGreetingByMoment() {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "Asia/Kolkata")!
+        func at(_ h: Int, _ m: Int = 0, day: Int = 1) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: day, hour: h, minute: m))! }
+        let first = { (_: Int) in 0 }
+        let morning = Persona.greeting(.init(now: at(8), address: "sir", weather: (18, "Clear"), eventsLeftToday: 2,
+                                             nextEvent: ("Design review", at(10)), lastSeen: at(23, day: 0), calendar: cal), pick: first)
+        XCTAssertEqual(morning, "Good morning, sir. Eighteen degrees and clear, and two things today, the first at 10:00.")
+        let back = Persona.greeting(.init(now: at(15), address: "sir", lastSeen: at(9), calendar: cal), pick: first)
+        XCTAssertEqual(back, "Welcome back, sir. All systems are ready.")
+        let late = Persona.greeting(.init(now: at(1), address: "ma'am", calendar: cal), pick: first)
+        XCTAssertEqual(late, "Still up, ma'am? I'm here.")
+        let one = Persona.greeting(.init(now: at(9), address: "sir", eventsLeftToday: 1, nextEvent: ("Lunch with Ravi", at(13)), calendar: cal), pick: first)
+        XCTAssertEqual(one, "Good morning, sir. Lunch with Ravi at 13:00.")
+        let clear = Persona.greeting(.init(now: at(9), address: "sir", eventsLeftToday: 0, calendar: cal), pick: first)
+        XCTAssertEqual(clear, "Good morning, sir. A clear calendar.")
+    }
+
+    func testPersonaLines() {
+        XCTAssertEqual(Persona.timerDone(label: "pasta", minutes: 12, address: "sir"), "Your pasta, sir. Twelve minutes, as requested.")
+        XCTAssertEqual(Persona.alarm(label: "alarm", at: "06:30", address: "sir"), "It's 06:30, sir.")
+        XCTAssertEqual(Persona.farewell("sir", hour: 23, pick: { _ in 0 }), "Good night, sir.")
+        XCTAssertEqual(Persona.numberWord(-3), "Minus three")
+        XCTAssertEqual(Persona.numberWord(42), "42")
+    }
+
+    // MARK: sounds
+
+    func testEarconsAreShortQuietAndDistinct() {
+        for family in [Earcon.Family.dotMatrix, .stark, .glass, .hologram, .chronograph] {
+            var seen: [Int] = []
+            for e in Earcon.allCases {
+                let s = e.render(family)
+                let secs = Double(s.count) / 24000
+                XCTAssertGreaterThan(s.count, 100, "\(e) \(family)")
+                XCTAssertLessThan(secs, e == .timer ? 3.6 : 0.9, "\(e) \(family) too long")
+                XCTAssertLessThanOrEqual(s.map(abs).max() ?? 0, 0.5001, "\(e) \(family) too loud")
+                seen.append(s.count)
+            }
+            XCTAssertGreaterThan(Set(seen).count, 3)
+        }
+        XCTAssertEqual(Earcon.Family(theme: "dotmatrix"), .dotMatrix)
+        let wav = Earcon.done.wav(.glass)
+        XCTAssertEqual(String(data: wav.prefix(4), encoding: .ascii), "RIFF")
+    }
 }

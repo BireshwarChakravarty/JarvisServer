@@ -221,6 +221,15 @@ final class ToolKit {
         }
     }
 
+    /// Timed events left today, soonest first (nil without calendar access).
+    func today(now: Date = Date()) -> [(title: String, start: Date)]? {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return nil }
+        let end = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now))!
+        return events.events(matching: events.predicateForEvents(withStart: now, end: end, calendars: nil))
+            .filter { !$0.isAllDay }.sorted { $0.startDate < $1.startDate }
+            .map { ($0.title ?? "An event", $0.startDate) }
+    }
+
     /// Gathers the day's essentials. Anything not set up or not allowed is simply left out.
     func briefing(now: Date = Date()) async -> String {
         var b = Briefing()
