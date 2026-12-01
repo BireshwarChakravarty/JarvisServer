@@ -51,7 +51,8 @@ extension SelfTest {
         notes.append("typed, replaced and used a menu")
         if ScreenReader.allowed {
             let screen = await run("read_screen", [:])
-            if screen.contains("replaced this line") { notes.append("read it back off the screen") }
+            // OCR of small plain text can slip on a letter ("this" → "unis"); the words that matter must be there
+            if screen.contains("JARVIS replaced") { notes.append("read it back off the screen") }
             else { problems.append("screen reading didn't find the text: \(screen.prefix(200))") }
         } else {
             notes.append("screen reading not permitted here")
