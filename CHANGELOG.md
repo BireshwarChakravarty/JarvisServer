@@ -7,6 +7,19 @@ Release numbers are MAJOR.MINOR from the `VERSION` file plus the number of commi
 (`scripts/version.sh`); the running version is at the top of the menu-bar menu. The 30 builds published
 between 14 and 23 November 2026 count as 1.0 to 1.30; everything below "2.0" is from that series.
 
+## 5.1: read the whole document
+
+- "Jarvis, read this whole document" (or "summarise this", or "what does this contract say about…"): he finds the file behind the window in front of you and reads all of it, not just what's on screen.
+    - Works in Preview, TextEdit, Word, Pages and most document apps, even with his command bar open in front.
+- Or name a file: "summarise the PDF called Lease agreement in my Downloads."
+- Reads:
+    - PDFs of any length, with scans recognised page by page on this Mac.
+    - Word, RTF, HTML, OpenDocument, text, Markdown, CSV and JSON.
+    - Pages, Numbers and Keynote, via a PDF copy.
+    - Images, and PDFs open in your browser. For an ordinary web page, he fetches the whole page.
+- Very long documents are saved in full so his brain can work through all of it.
+- Verified on GitHub's Mac: a two-page PDF, a scanned PDF, an RTF file, and a PDF opened in Preview and read through its window.
+
 ## 5.0: soul
 
 JARVIS 5 is about character and craft, not features.

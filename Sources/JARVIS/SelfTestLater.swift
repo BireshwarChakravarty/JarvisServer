@@ -78,19 +78,23 @@ extension SelfTest {
         let dir = tempDir()
         var problems: [String] = [], notes: [String] = []
         let kit = ToolKit(memory: Memory(url: dir.appendingPathComponent("m10.json")), timers: Timers())
+        // a PDF wraps its lines, so compare with the line breaks folded into spaces
+        func flat(_ t: String) -> String { t.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\r" }).joined(separator: " ") }
 
         // a two-page PDF with real text
         let pdfURL = dir.appendingPathComponent("Lease agreement.pdf")
         makePDF(pdfURL, pages: ["Clause 1. The tenant pays rent of 42000 rupees on the first of each month.",
                                 "Clause 2. Either party may end this lease with sixty days notice in writing."], asImages: false)
-        let (one, e1) = await kit.run("read_document", ["path": .string(pdfURL.path)], caller: .local)
+        let (oneRaw, e1) = await kit.run("read_document", ["path": .string(pdfURL.path)], caller: .local)
+        let one = flat(oneRaw)
         if e1 || !one.contains("42000 rupees") || !one.contains("sixty days notice") || !one.contains("2 pages") { problems.append("PDF: \(one.prefix(200))") }
         else { notes.append("PDF (2 pages, both read)") }
 
         // a scanned PDF: text only as pictures, so it must be recognised
         let scanURL = dir.appendingPathComponent("Scanned letter.pdf")
         makePDF(scanURL, pages: ["INVOICE NUMBER 7731 TOTAL DUE 1250"], asImages: true)
-        let (scan, e2) = await kit.run("read_document", ["path": .string(scanURL.path)], caller: .local)
+        let (scanRaw, e2) = await kit.run("read_document", ["path": .string(scanURL.path)], caller: .local)
+        let scan = flat(scanRaw)
         if e2 || !scan.contains("7731") { problems.append("scanned PDF: \(scan.prefix(200))") } else { notes.append("scanned PDF (recognised)") }
 
         // RTF, as Word and TextEdit save
@@ -99,7 +103,8 @@ extension SelfTest {
         if let d = try? rtf.data(from: NSRange(location: 0, length: rtf.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
             try? d.write(to: rtfURL)
         }
-        let (r3, e3) = await kit.run("read_document", ["path": .string(rtfURL.path)], caller: .local)
+        let (r3Raw, e3) = await kit.run("read_document", ["path": .string(rtfURL.path)], caller: .local)
+        let r3 = flat(r3Raw)
         if e3 || !r3.contains("Thursday at 15:00") { problems.append("RTF: \(r3.prefix(200))") } else { notes.append("RTF") }
 
         // the real thing: the document open in the front window
@@ -109,7 +114,8 @@ extension SelfTest {
             await sleep(4)
             NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Preview").first?.activate()
             await sleep(1.5)
-            let (front, e4) = await kit.run("read_document", [:], caller: .local)
+            let (frontRaw, e4) = await kit.run("read_document", [:], caller: .local)
+            let front = flat(frontRaw)
             if e4 || !front.contains("sixty days notice") { problems.append("front window (Preview): \(front.prefix(200))") }
             else { notes.append("the document open in Preview") }
             NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Preview").first?.terminate()
