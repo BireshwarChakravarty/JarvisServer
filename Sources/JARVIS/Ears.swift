@@ -235,6 +235,7 @@ final class LegacyTranscriber: NSObject, Transcriber {
     }
 
     private func restart(after delay: Double = 0.05) {
+        guard Thread.isMainThread else { DispatchQueue.main.async { [weak self] in self?.restart(after: delay) }; return }
         lock.lock()
         restarting = true
         request?.endAudio()

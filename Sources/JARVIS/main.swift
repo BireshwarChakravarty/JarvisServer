@@ -6,6 +6,8 @@ import Foundation
 //   JARVIS              the menu-bar app
 //   JARVIS mcp          the tool bridge Claude Code launches (stdin/stdout)
 //   JARVIS --selftest   checks every layer and reports (used on GitHub's Macs before each release)
+// A closed pipe (a helper process that quit) must never take JARVIS down with it.
+signal(SIGPIPE, SIG_IGN)
 let arguments = CommandLine.arguments
 if arguments.count > 1, arguments[1] == "mcp" { MCPShim.run() }
 if arguments.contains("--selftest") { SelfTest.main(arguments) }

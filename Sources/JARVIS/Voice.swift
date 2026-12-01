@@ -125,6 +125,7 @@ final class GeminiSocket: NSObject, URLSessionWebSocketDelegate {
     private var closedByUs = false
     private(set) var ready = false
     private let sendQueue = DispatchQueue(label: "jarvis.gemini.send")
+    private let taskLock = NSLock()
 
     override init() {
         super.init()
@@ -137,7 +138,7 @@ final class GeminiSocket: NSObject, URLSessionWebSocketDelegate {
     func connect(key: String, config: Live.Config) async throws {
         let t = session.webSocketTask(with: Live.url(key: key))
         t.maximumMessageSize = 32 * 1024 * 1024
-        task = t
+        taskLock.lock(); task = t; taskLock.unlock()
         t.resume()
         receive()
         try await t.send(.string(Live.setup(config).text))
@@ -202,10 +203,12 @@ final class GeminiSocket: NSObject, URLSessionWebSocketDelegate {
             setupWaiter = nil
             w.resume(throwing: failure ?? Failure.timeout)
         }
+        session.finishTasksAndInvalidate()
         onClose?(failure)
     }
 
     func send(_ json: JSON) {
+        taskLock.lock(); let task = self.task; taskLock.unlock()
         guard let task else { return }
         let text = json.text
         sendQueue.async {
@@ -217,8 +220,143 @@ final class GeminiSocket: NSObject, URLSessionWebSocketDelegate {
 
     func close() {
         closedByUs = true
-        task?.cancel(with: .normalClosure, reason: nil)
-        task = nil
+        taskLock.lock(); let t = task; task = nil; taskLock.unlock()
+        t?.cancel(with: .normalClosure, reason: nil)
         ready = false
+        session.finishTasksAndInvalidate()              // a URLSession keeps its delegate alive until invalidated
+    }
+}
+
+/// Everything JARVIS says outside a live conversation (greetings, timers, the briefing, answers to
+/// typed requests): in his natural Gemini voice when that's chosen and available, otherwise Apple's
+/// on-device voice. A quiet Gemini connection is kept for half a minute after he speaks, so a
+/// second line follows straight on.
+final class Speaker {
+    let local: LocalVoice
+    private let audio: AudioEngine
+    private var socket: GeminiSocket?
+    private var connecting = false
+    private var lines: [String] = []
+    private var talking = false
+    private var discarding = false
+    private var watchdog: DispatchWorkItem?
+    private var idleClose: DispatchWorkItem?
+    private var unavailableUntil = Date.distantPast
+    /// Called on the main queue when everything has been said.
+    var onFinished: (() -> Void)?
+
+    init(audio: AudioEngine) {
+        self.audio = audio
+        local = LocalVoice(audio: audio)
+        local.onFinished = { [weak self] in self?.checkFinished() }
+    }
+
+    /// The natural voice will be used.
+    var natural: Bool {
+        Settings.shared.voiceMode == "gemini" && Settings.shared.geminiKey != nil && Date() > unavailableUntil && audio.running
+    }
+
+    var isSpeaking: Bool { local.isSpeaking || talking || !lines.isEmpty || audio.isPlaying }
+
+    func speak(_ raw: String) {
+        let text = SpeechText.clean(raw)
+        guard !text.isEmpty else { return }
+        guard natural else { local.speak(text); return }
+        lines.append(text)
+        next()
+    }
+
+    private func next() {
+        guard !talking, !lines.isEmpty else { return }
+        guard let s = socket, s.ready else { if !connecting { connect() }; return }
+        let line = lines.removeFirst()
+        talking = true
+        discarding = false
+        idleClose?.cancel()
+        s.send(Live.text("Say exactly this, word for word, and nothing else: \(line)"))
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, self.talking else { return }
+            Log.warn("voice", "the natural voice didn't finish a line; carrying on")
+            self.talking = false
+            self.next()
+            self.checkFinished()
+        }
+        watchdog?.cancel(); watchdog = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: w)
+    }
+
+    private func connect() {
+        guard let key = Settings.shared.geminiKey else { fallBack(); return }
+        connecting = true
+        let s = GeminiSocket()
+        let cfg = Live.Config(model: LiveConversation.preferredModel, voice: Settings.shared.voice,
+                              instructions: "You are the voice of JARVIS, a composed British butler. Speak with a refined \(Settings.shared.accent) accent, warmly and naturally. "
+                                + "You'll be given lines to say. Say each line exactly as written, word for word, and nothing else: never answer it, add to it or comment on it.",
+                              tools: [])
+        s.onEvent = { [weak self] e in self?.handle(e) }
+        s.onClose = { [weak self, weak s] _ in
+            guard let self, let s, s === self.socket else { return }
+            self.socket = nil
+            if self.talking { self.talking = false; self.next() }
+        }
+        Task {
+            do {
+                try await s.connect(key: key, config: cfg)
+                await MainActor.run { self.connecting = false; self.socket = s; self.next() }
+            } catch {
+                await MainActor.run {
+                    self.connecting = false
+                    self.unavailableUntil = Date().addingTimeInterval(120)
+                    Log.warn("voice", "natural voice unavailable (\(error)); using the on-device voice for now")
+                    self.fallBack()
+                }
+            }
+        }
+    }
+
+    /// Whatever is waiting is said on-device instead.
+    private func fallBack() {
+        let waiting = lines
+        lines = []
+        talking = false
+        for l in waiting { local.speak(l) }
+        checkFinished()
+    }
+
+    private func handle(_ e: Live.Event) {
+        switch e {
+        case .audio(let d, let rate):
+            if !discarding { audio.play(pcm16: d, rate: rate) }
+        case .turnComplete:
+            watchdog?.cancel()
+            talking = false
+            discarding = false
+            if lines.isEmpty { closeLater(); checkFinished() } else { next() }
+        default:
+            break
+        }
+    }
+
+    private func closeLater() {
+        idleClose?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, !self.talking, self.lines.isEmpty else { return }
+            self.socket?.close(); self.socket = nil
+        }
+        idleClose = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: w)
+    }
+
+    func checkFinished() {
+        if !isSpeaking { onFinished?() }
+    }
+
+    /// Stops at once (the user talked over him). A line already being generated is thrown away.
+    func stop() {
+        lines = []
+        if talking { discarding = true }
+        talking = false
+        watchdog?.cancel()
+        local.stop()
     }
 }

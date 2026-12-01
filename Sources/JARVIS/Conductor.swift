@@ -28,8 +28,14 @@ final class Conductor {
     /// Something to show as a banner (title, message).
     var onAlert: ((String, String) -> Void)?
     lazy var tools = ToolKit(memory: memory, timers: timers)
-    lazy var voice = LocalVoice(audio: audio)
-    private var ears: Transcriber?
+    /// Everything he says outside a live conversation: his natural voice when it's chosen, else on-device.
+    lazy var voice = Speaker(audio: audio)
+    /// The recogniser. Read on the microphone thread, so always set it through `setEars`.
+    private var ears: Transcriber? {
+        get { ringLock.lock(); defer { ringLock.unlock() }; return _ears }
+    }
+    private var _ears: Transcriber?
+    private func setEars(_ e: Transcriber?) { ringLock.lock(); _ears = e; ringLock.unlock() }
     private var toolServer: ToolServer?
     private(set) var live: LiveConversation?
     private let wake = WakeWord()
@@ -138,10 +144,10 @@ final class Conductor {
             self.problem = msg
             self.changed()
             self.ears?.stop()
-            self.ears = nil
+            self.setEars(nil)
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) { if Settings.shared.listening { self.startEars() } }
         }
-        ears = e
+        setEars(e)
         Task {
             do {
                 try await e.start()
@@ -153,7 +159,7 @@ final class Conductor {
                 await MainActor.run {
                     self.problem = error.localizedDescription
                     Log.error("ears", "couldn't start listening: \(error.localizedDescription)")
-                    self.ears = nil
+                    self.setEars(nil)
                     self.phase = .unavailable
                 }
             }
@@ -166,7 +172,7 @@ final class Conductor {
             if !audio.running { startListening() } else if ears == nil { startEars() }
         } else {
             live?.finish(.finished)
-            ears?.stop(); ears = nil
+            ears?.stop(); setEars(nil)
             voice.stop()
             phase = .paused
         }
@@ -182,12 +188,13 @@ final class Conductor {
         ring.append(pcm)
         if ring.count > ringBytes { ring.removeFirst(ring.count - ringBytes) }
         let conversation = live
+        let recogniser = _ears
         ringLock.unlock()
         if let conversation {
             conversation.feed(pcm)
             if conversation.ready { return }        // Gemini is listening; the recogniser can rest
         }
-        ears?.feed(buffer)
+        recogniser?.feed(buffer)
     }
 
     static func int16(_ b: AVAudioPCMBuffer) -> Data {
@@ -646,7 +653,7 @@ final class Conductor {
 
     var isActive: Bool { [.listening, .thinking, .speaking, .live, .confirming].contains(phase) }
     var hearingReady: Bool { ears != nil }
-    var voiceName: String { wantsLive ? "Gemini Live (\(Settings.shared.voice))" : "on-device" }
+    var voiceName: String { wantsLive ? "Natural (\(Settings.shared.voice))" : "On-device" }
 
     // MARK: the camera
 

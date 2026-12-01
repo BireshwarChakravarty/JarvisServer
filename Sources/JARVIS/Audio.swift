@@ -38,6 +38,8 @@ final class AudioEngine {
     private var micConverterInput: AVAudioFormat?
     private var playConverters: [String: AVAudioConverter] = [:]
     private let lock = NSLock()
+    /// Guards the converters: Gemini's voice arrives on a network thread, a barge-in clears them on the main thread.
+    private let convLock = NSLock()
     private var pending = 0
     private var generation = 0
     private var observer: NSObjectProtocol?
@@ -108,6 +110,7 @@ final class AudioEngine {
         guard running else { return }
         engine.inputNode.removeTap(onBus: 0)
         player.stop()
+        sfx.stop()
         engine.stop()
         running = false
     }
@@ -116,7 +119,7 @@ final class AudioEngine {
     private func restartAfterRouteChange() {
         Log.info("audio", "audio devices changed; restarting the engine")
         engine.inputNode.removeTap(onBus: 0)
-        micConverter = nil
+        convLock.lock(); micConverter = nil; convLock.unlock()
         running = false
         do {
             connectPlayers()
@@ -191,6 +194,7 @@ final class AudioEngine {
 
     private func convertMic(_ mono: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
         if mono.format.sampleRate == AudioEngine.micRate { return mono }
+        convLock.lock(); defer { convLock.unlock() }
         if micConverter == nil || micConverterInput?.sampleRate != mono.format.sampleRate {
             micConverter = AVAudioConverter(from: mono.format, to: micFormat)
             micConverterInput = mono.format
@@ -244,8 +248,12 @@ final class AudioEngine {
         }
         if b.format.sampleRate != AudioEngine.playRate {
             let key = "\(b.format.sampleRate)"
+            convLock.lock()
             if playConverters[key] == nil { playConverters[key] = AVAudioConverter(from: b.format, to: playFormat) }
-            guard let conv = playConverters[key], let c = AudioEngine.convert(b, with: conv, to: playFormat) else { return }
+            let conv = playConverters[key]
+            let converted = conv.flatMap { AudioEngine.convert(b, with: $0, to: playFormat) }
+            convLock.unlock()
+            guard let c = converted else { return }
             b = c
         }
         if let p = b.floatChannelData?[0] {
@@ -275,7 +283,7 @@ final class AudioEngine {
         outLevel = 0
         if running { player.play() }
         // a fresh converter so no half-converted audio leaks into the next reply
-        playConverters.removeAll()
+        convLock.lock(); playConverters.removeAll(); convLock.unlock()
     }
 
     enum Cue {

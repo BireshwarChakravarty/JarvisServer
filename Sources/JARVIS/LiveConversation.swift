@@ -90,10 +90,13 @@ final class LiveConversation {
                 let t0 = Date()
                 try await s.connect(key: key, config: cfg)
                 await MainActor.run {
-                    self.socket?.close()
+                    self.micLock.lock()
+                    let old = self.socket
                     self.socket = s
-                    self.model = m
                     self.ready = true
+                    self.micLock.unlock()
+                    old?.close()
+                    self.model = m
                     self.everConnected = true
                     LiveConversation.preferredModel = m
                     Log.info("live", "connected to \(m) in \(Int(Date().timeIntervalSince(t0) * 1000)) ms\(resume ? " (resumed)" : "")")
@@ -121,7 +124,7 @@ final class LiveConversation {
     }
 
     private func socketClosed(_ f: GeminiSocket.Failure?) {
-        ready = false
+        micLock.lock(); ready = false; micLock.unlock()
         guard !ended else { return }
         if let f { Log.warn("live", "connection closed: \(f.description)") }
         if farewell { finish(.finished); return }
@@ -158,8 +161,9 @@ final class LiveConversation {
         micLock.lock()
         let d = pendingAudio
         pendingAudio = Data()
+        let s = socket
         micLock.unlock()
-        guard let s = socket, !d.isEmpty else { return }
+        guard let s, !d.isEmpty else { return }
         for piece in Live.chunks(d, size: 16000 * 2 / 10) { s.send(Live.audio(piece)) }    // 100 ms pieces
     }
 
@@ -199,9 +203,11 @@ final class LiveConversation {
         case .goAway(let left):
             Log.info("live", "server will close in \(left) s; reconnecting")
             if resumeHandle != nil, !ended {
+                micLock.lock()
                 let old = socket
                 ready = false
                 socket = nil
+                micLock.unlock()
                 old?.close()
                 Task { await connect(resume: true) }
             }
@@ -306,13 +312,16 @@ final class LiveConversation {
     func finish(_ how: End) {
         guard !ended else { return }
         ended = true
-        ready = false
         idleTimer?.invalidate()
         idleTimer = nil
         confirmWaiter?.resume(returning: false)
         confirmWaiter = nil
-        socket?.close()
+        micLock.lock()
+        let s = socket
+        ready = false
         socket = nil
+        micLock.unlock()
+        s?.close()
         onEnd?(how)
     }
 }

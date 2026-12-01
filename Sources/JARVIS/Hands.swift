@@ -187,7 +187,8 @@ final class UIControl {
     }
 
     private func position(_ e: Element) -> CGPoint? {
-        guard let pv = UIControl.attr(e.ax, kAXPositionAttribute), let sv = UIControl.attr(e.ax, kAXSizeAttribute) else { return nil }
+        guard let pv = UIControl.attr(e.ax, kAXPositionAttribute), let sv = UIControl.attr(e.ax, kAXSizeAttribute),
+              CFGetTypeID(pv) == AXValueGetTypeID(), CFGetTypeID(sv) == AXValueGetTypeID() else { return nil }
         var p = CGPoint.zero, s = CGSize.zero
         AXValueGetValue(pv as! AXValue, .cgPoint, &p)
         AXValueGetValue(sv as! AXValue, .cgSize, &s)

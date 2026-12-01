@@ -223,7 +223,17 @@ final class Brain {
         streamedBlock = false
         lastUsed = Date()
         let line = Claude.userMessage(r.text) + "\n"
-        stdin.write(Data(line.utf8))
+        do {
+            try stdin.write(contentsOf: Data(line.utf8))
+        } catch {
+            // Claude Code has gone: put the request back and start it again
+            Log.warn("brain", "Claude Code wasn't reading (\(error.localizedDescription)); restarting it")
+            current = nil
+            waiting.insert(r, at: 0)
+            process?.terminate(); process = nil; self.stdin = nil
+            queue.asyncAfter(deadline: .now() + 0.5) { self.startLocked(); self.pump() }
+            return
+        }
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.current != nil else { return }
             Log.warn("brain", "no answer after 5 minutes; restarting Claude Code")

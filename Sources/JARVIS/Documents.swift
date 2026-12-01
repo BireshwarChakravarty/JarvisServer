@@ -52,7 +52,8 @@ enum DocumentReader {
         if Accessibility.trusted {
             let ax = AXUIElementCreateApplication(app.processIdentifier)
             var win: CFTypeRef?
-            if AXUIElementCopyAttributeValue(ax, kAXFocusedWindowAttribute as CFString, &win) == .success, let w = win {
+            if AXUIElementCopyAttributeValue(ax, kAXFocusedWindowAttribute as CFString, &win) == .success, let w = win,
+               CFGetTypeID(w) == AXUIElementGetTypeID() {
                 var doc: CFTypeRef?
                 if AXUIElementCopyAttributeValue(w as! AXUIElement, kAXDocumentAttribute as CFString, &doc) == .success,
                    let s = doc as? String, let url = URL(string: s), url.isFileURL {
