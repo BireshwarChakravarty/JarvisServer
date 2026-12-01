@@ -413,7 +413,7 @@ final class BriefingTests: XCTestCase {
         XCTAssertTrue(t.contains("Waiting for you: 3 unread emails and 2 on WhatsApp."))
         XCTAssertTrue(t.contains("India win the series; Markets steady"))
         XCTAssertFalse(t.contains("BBC"))
-        var empty = Briefing(); empty.date = b.date; empty.name = "Bireshwar"
+        var empty = Briefing(); empty.date = b.date; empty.name = "Alex"
         XCTAssertTrue(empty.text(calendar: cal).contains("Your calendar is clear today."))
     }
 

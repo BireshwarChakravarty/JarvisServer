@@ -578,9 +578,15 @@ struct SettingsView: View {
                 if m.emailProvider == "gmail" { Text("Gmail uses your own free Google Cloud credentials: a “Desktop app” OAuth client.") }
             }
             Section("WhatsApp") {
-                status(WhatsApp.installed, WhatsApp.installed ? "WhatsApp for Mac is installed" : "Install WhatsApp from the Mac App Store and sign in")
-                status(m.whatsAppData, m.whatsAppData ? "JARVIS can read your WhatsApp messages" : "Needs Full Disk Access to read WhatsApp")
-                status(m.granted[.accessibility] == true, m.granted[.accessibility] == true ? "JARVIS can press Send for you" : "Needs Accessibility to send for you")
+                if !WhatsApp.installed {
+                    status(false, "Install WhatsApp from the Mac App Store and sign in")
+                } else {
+                    status(true, "WhatsApp for Mac is installed")
+                    // its chats only exist once it's installed and signed in; before that there's nothing to grant
+                    status(m.whatsAppData, m.whatsAppData ? "JARVIS can read your WhatsApp messages"
+                           : (m.granted[.files] == true ? "Open WhatsApp and sign in, then JARVIS can read it" : "Needs Full Disk Access to read WhatsApp"))
+                    status(m.granted[.accessibility] == true, m.granted[.accessibility] == true ? "JARVIS can press Send for you" : "Needs Accessibility to send for you")
+                }
             }
             Section("iMessage and texts") {
                 status(m.granted[.files] == true, m.granted[.files] == true ? "JARVIS can read your messages" : "Needs Full Disk Access to read messages")
