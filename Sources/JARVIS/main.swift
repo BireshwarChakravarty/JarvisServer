@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         onboarding = setup
         menuBar?.openSetup = { [weak self] in self?.onboarding?.show() }
+        settings?.openSetup = { [weak self] in self?.onboarding?.show() }
         if needsSetup { setup.show() } else { bootOnce() }
     }
 

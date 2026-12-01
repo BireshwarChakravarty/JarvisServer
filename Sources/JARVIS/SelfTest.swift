@@ -290,6 +290,19 @@ enum SelfTest {
         }
         save(OnboardingView(m: .sample(.look, theme: .glass)), "onboard-look-glass", CGSize(width: 920, height: 660))
         save(OnboardingView(m: .sample(.permissions, theme: .chronograph)), "onboard-permissions-chronograph", CGSize(width: 920, height: 660))
+        let conductor = Conductor()
+        for (pane, theme) in [(SettingsModel.Pane.general, Theme.dotMatrix), (.voice, .stark), (.permissions, .dotMatrix), (.look, .glass), (.iphone, .chronograph)] {
+            let m = SettingsModel()
+            m.live = false
+            m.pane = pane
+            m.companion = true
+            m.name = "Tony"; m.address = "sir"; m.city = "Kolkata"
+            m.brainStatus = "Version 2.1.4, installed."; m.brainOK = true
+            m.granted = [.microphone: true, .speech: true, .calendars: true, .reminders: false, .contacts: false,
+                         .accessibility: true, .screen: false, .files: false, .camera: false]
+            let hud = HUDModel.sample(theme: theme, phase: .idle)
+            save(SettingsView(conductor: conductor, hud: hud, m: m, onLook: {}), "settings-\(pane.rawValue)-\(theme.id)", CGSize(width: 900, height: 640))
+        }
         return out
     }
 
@@ -298,7 +311,7 @@ enum SelfTest {
         let dir = URL(fileURLWithPath: snapshots ?? tempDir().appendingPathComponent("snapshots").path)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let made: [String] = await MainActor.run { renderAll(to: dir) }
-        let expected = Theme.all.count * 6 + OnboardingModel.Step.allCases.count + 2
+        let expected = Theme.all.count * 6 + OnboardingModel.Step.allCases.count + 2 + 5
         record("hud", made.count == expected ? .pass : .fail, "\(made.count) of \(expected) views rendered to \(dir.path)")
     }
 
