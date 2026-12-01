@@ -7,6 +7,13 @@ Release numbers are MAJOR.MINOR from the `VERSION` file plus the number of commi
 (`scripts/version.sh`); the running version is at the top of the menu-bar menu. The 30 builds published
 between 14 and 23 November 2026 count as 1.0 to 1.30; everything below "2.0" is from that series.
 
+## 5.1.1: Quit & Reopen fixed
+
+- When macOS asks to "Quit & Reopen" JARVIS after you allow a permission, he now comes back. Before, the reopened copy saw the old one still quitting and closed itself, so it looked like a crash.
+- Nothing starts up while he's quitting: the setup window closing no longer starts the microphone and greeting on the way out.
+- Setup resumes at the step you were on, and says that this prompt is expected.
+- GitHub's Mac now reproduces Quit & Reopen and fails the build if JARVIS doesn't come back or leaves a crash report.
+
 ## 5.1: read the whole document
 
 - "Jarvis, read this whole document" (or "summarise this", or "what does this contract say about…"): he finds the file behind the window in front of you and reads all of it, not just what's on screen.

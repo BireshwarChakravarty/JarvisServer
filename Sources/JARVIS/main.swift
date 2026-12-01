@@ -26,15 +26,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var onboarding: Onboarding?
     private var wasActive = false
     private var booted = false
+    /// Set as JARVIS quits, so nothing starts up on the way out.
+    private(set) var terminating = false
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        // only one JARVIS at a time: they'd share the microphone and the tool bridge
+        // only one JARVIS at a time: they'd share the microphone and the tool bridge. A copy that is
+        // still quitting (macOS's "Quit & Reopen" after a permission) gets a few seconds to finish first.
         let me = ProcessInfo.processInfo.processIdentifier
-        if let id = Bundle.main.bundleIdentifier,
-           NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != me }) {
-            Log.warn("app", "JARVIS is already running; this copy is closing")
-            NSApp.terminate(nil)
-            return
+        if let id = Bundle.main.bundleIdentifier {
+            let others = { NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { $0.processIdentifier != me && !$0.isTerminated } }
+            let deadline = Date().addingTimeInterval(10)
+            while !others().isEmpty && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+            if !others().isEmpty {
+                Log.warn("app", "JARVIS is already running; this copy is closing")
+                NSApp.terminate(nil)
+                return
+            }
         }
         Log.info("app", "JARVIS \(AppInfo.version) (\(AppInfo.build)) starting on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
         windows = HUDWindows(model: hud, history: conductor.history)
@@ -68,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--show-hud") { windows.showHUD() }
         let setup = Onboarding(conductor: conductor, hud: hud)
         setup.onEnd = { [weak self] _, openHUD in
-            guard let self else { return }
+            guard let self, !self.terminating else { return }
             self.conductor.beginHearing()
             if openHUD { self.windows.showHUD() }
             self.bootOnce()
@@ -130,7 +137,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if active != wasActive { wasActive = active; windows.phaseChanged(active: active) }
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        terminating = true
+        onboarding?.quitting()
+        return .terminateNow
+    }
+
     func applicationWillTerminate(_ note: Notification) {
+        terminating = true
         Companion.shared.stop()
         conductor.brain.stop()
         conductor.audio.stop()

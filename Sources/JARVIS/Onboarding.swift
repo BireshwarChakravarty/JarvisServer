@@ -129,7 +129,10 @@ final class OnboardingModel: ObservableObject {
     }
     enum BrainState: Equatable { case checking, ready(String), notInstalled, signedOut, failed(String) }
 
-    @Published var step: Step = .welcome
+    @Published var step: Step = .welcome {
+        // remembered, so a "Quit & Reopen" for a permission comes back to the same step
+        didSet { if live { UserDefaults.standard.set(step.rawValue, forKey: "setupStep") } }
+    }
     @Published var forward = true
     @Published var theme = Theme.named(Settings.shared.theme)
     @Published var name = Settings.shared.userName { didSet { if live { Settings.shared.userName = name } } }
@@ -208,7 +211,8 @@ final class Onboarding: NSObject, NSWindowDelegate {
 
     func show() {
         finished = false
-        model.step = .welcome
+        let saved = UserDefaults.standard.object(forKey: "setupStep") as? Int
+        model.step = !Settings.shared.onboarded ? (saved.flatMap(OnboardingModel.Step.init(rawValue:)) ?? .welcome) : .welcome
         model.theme = hud.theme
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 660),
@@ -233,6 +237,13 @@ final class Onboarding: NSObject, NSWindowDelegate {
             guard let self, self.model.step == .welcome else { return }
             self.speak("\(self.model.greetingWord). I'm JARVIS. Let's get you set up.")
         }
+    }
+
+    /// JARVIS is quitting (often macOS's "Quit & Reopen" for a permission): stop quietly, keep the step.
+    func quitting() {
+        finished = true
+        timer?.invalidate(); timer = nil
+        synth.stopSpeaking(at: .immediate)
     }
 
     private var tickCount = 0
@@ -300,6 +311,7 @@ final class Onboarding: NSObject, NSWindowDelegate {
     private func finish(openHUD: Bool) {
         finished = true
         Settings.shared.onboarded = true
+        UserDefaults.standard.removeObject(forKey: "setupStep")
         timer?.invalidate(); timer = nil
         synth.stopSpeaking(at: .word)
         window?.orderOut(nil)
@@ -639,6 +651,8 @@ struct OnboardingView: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
             }
+            Label("If macOS asks to “Quit & Reopen” JARVIS after you allow something, that's expected: he'll come back to this step.", systemImage: "arrow.clockwise.circle")
+                .font(t.font(11.5)).foregroundStyle(t.dim)
             if m.perms[.microphone] == false {
                 Label("Without the microphone I can't hear you. You can still type requests from the menu bar.", systemImage: "exclamationmark.circle")
                     .font(t.font(12)).foregroundStyle(Ob.warn)

@@ -168,6 +168,20 @@ jobs:
           for i in $(seq 1 15); do pgrep -f "JARVIS.app/Contents/MacOS/JARVIS" >/dev/null || break; sleep 1; done
           if pgrep -f "JARVIS.app/Contents/MacOS/JARVIS" >/dev/null; then echo "JARVIS ignored Quit"; exit 1; fi
           echo "quit honoured ✓"
+          # macOS's "Quit & Reopen" after a permission: a new copy starts while the old one is still quitting
+          defaults write com.jarvisassistant.jarvis onboarded -bool false
+          defaults write com.jarvisassistant.jarvis setupStep -int 5
+          open dist/JARVIS.app; sleep 8
+          osascript -e 'tell application id "com.jarvisassistant.jarvis" to quit' & open -n dist/JARVIS.app
+          wait
+          sleep 15
+          n=$(pgrep -f "JARVIS.app/Contents/MacOS/JARVIS" | wc -l | tr -d ' ')
+          echo "copies running after quit-and-reopen: $n"
+          tail -n 15 "$HOME/Library/Logs/JARVIS/jarvis.log"
+          osascript -e 'tell application id "com.jarvisassistant.jarvis" to quit' || true
+          sleep 4
+          if ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i jarvis; then echo "JARVIS crashed"; exit 1; fi
+          test "$n" = 1 && echo "reopened after quit-and-reopen, no crash ✓"
 
       - uses: actions/upload-artifact@v4
         if: always()
