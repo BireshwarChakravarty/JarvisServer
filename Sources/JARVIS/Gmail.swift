@@ -143,7 +143,8 @@ final class Gmail {
     }
 
     private func post(_ url: String, _ body: Data, json: Bool = false, auth: String? = nil) async throws -> Data {
-        var req = URLRequest(url: URL(string: url)!, timeoutInterval: 20)
+        guard let u = URL(string: url) else { throw ToolKit.Problem("That isn't a message I can find.") }
+        var req = URLRequest(url: u, timeoutInterval: 20)
         req.httpMethod = "POST"
         req.httpBody = body
         req.setValue(json ? "application/json" : "application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -156,7 +157,8 @@ final class Gmail {
     }
 
     private func get(_ url: String) async throws -> Data {
-        var req = URLRequest(url: URL(string: url)!, timeoutInterval: 20)
+        guard let u = URL(string: url) else { throw ToolKit.Problem("That isn't a message I can find.") }
+        var req = URLRequest(url: u, timeoutInterval: 20)
         req.setValue("Bearer \(try await token())", forHTTPHeaderField: "Authorization")
         let (data, resp) = try await session.data(for: req)
         if let h = resp as? HTTPURLResponse, h.statusCode >= 400 {
