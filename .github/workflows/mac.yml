@@ -1,0 +1,46 @@
+name: Mac
+
+# Every push is built and checked on GitHub's Apple-silicon Macs, on macOS 26 and macOS 27.
+# A check passes or the build fails: nothing here is allowed to fail quietly.
+on:
+  push:
+    branches: [claude/eager-newton-yifemd]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The Mac
+        run: |
+          sw_vers
+          swift --version
+          system_profiler SPDisplaysDataType | grep -E "Chipset|Metal" || true
+      - name: Unit tests
+        run: swift test
+      - name: Build the app
+        run: scripts/bundle.sh
+      - name: Self-test inside the built app
+        run: dist/JARVIS.app/Contents/MacOS/JARVIS --selftest "$RUNNER_TEMP/photos"
+      - name: Keep the photographs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: photos-${{ matrix.runner }}
+          path: ${{ runner.temp }}/photos
+          if-no-files-found: error

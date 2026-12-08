@@ -1,0 +1,224 @@
+import Foundation
+
+/// Google's Gemini Live protocol (speech to speech over one WebSocket), as documented for
+/// `gemini-4-live`: wire names are camelCase, audio goes up as 16 kHz and comes back as 24 kHz,
+/// 16-bit little-endian PCM.
+public enum Live {
+    public static let model = "models/gemini-4-live"
+    public static let inputRate = 16_000
+    public static let outputRate = 24_000
+
+    public static func url(key: String) -> URL? {
+        var c = URLComponents(string: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
+        c?.queryItems = [URLQueryItem(name: "key", value: key)]
+        return c?.url
+    }
+
+    // MARK: What JARVIS sends
+
+    public struct Tool: Sendable, Equatable {
+        public var name: String
+        public var description: String
+        public var parameters: JSONValue
+        /// Runs in the background while the conversation carries on.
+        public var nonBlocking: Bool
+
+        public init(name: String, description: String, parameters: JSONValue, nonBlocking: Bool = true) {
+            self.name = name
+            self.description = description
+            self.parameters = parameters
+            self.nonBlocking = nonBlocking
+        }
+
+        var wire: JSONValue {
+            [
+                "name": .string(name),
+                "description": .string(description),
+                "parameters": parameters,
+                "behavior": .string(nonBlocking ? "NON_BLOCKING" : "BLOCKING"),
+            ]
+        }
+    }
+
+    public struct Setup: Sendable {
+        public var voice: String
+        public var languageCode: String?
+        public var instruction: String
+        public var tools: [Tool]
+        public var googleSearch: Bool
+        public var resumeHandle: String?
+
+        public init(voice: String, languageCode: String? = nil, instruction: String, tools: [Tool] = [],
+                    googleSearch: Bool = true, resumeHandle: String? = nil) {
+            self.voice = voice
+            self.languageCode = languageCode
+            self.instruction = instruction
+            self.tools = tools
+            self.googleSearch = googleSearch
+            self.resumeHandle = resumeHandle
+        }
+
+        /// The first message on a connection. Fast mode (no thinking level), so tool results can be
+        /// scheduled; sliding-window compression and resumption so a conversation can outlive the
+        /// 10-minute connection and 15-minute session limits.
+        public func message() throws -> String {
+            var speech: [String: JSONValue] = [
+                "voiceConfig": ["prebuiltVoiceConfig": ["voiceName": .string(voice)]],
+            ]
+            if let languageCode { speech["languageCode"] = .string(languageCode) }
+            var toolList: [JSONValue] = []
+            if !tools.isEmpty { toolList.append(["functionDeclarations": .array(tools.map(\.wire))]) }
+            if googleSearch { toolList.append(["googleSearch": [:]]) }
+            var setup: [String: JSONValue] = [
+                "model": .string(Live.model),
+                "generationConfig": [
+                    "responseModalities": ["AUDIO"],
+                    "speechConfig": .object(speech),
+                ],
+                "systemInstruction": ["parts": [["text": .string(instruction)]]],
+                "realtimeInputConfig": ["activityHandling": "START_OF_ACTIVITY_INTERRUPTS"],
+                "contextWindowCompression": ["slidingWindow": [:]],
+                "sessionResumption": resumeHandle.map { ["handle": .string($0)] } ?? [:],
+                "inputAudioTranscription": [:],
+                "outputAudioTranscription": [:],
+            ]
+            if !toolList.isEmpty { setup["tools"] = .array(toolList) }
+            return try JSON.encode(JSONValue.object(["setup": .object(setup)]))
+        }
+    }
+
+    /// Microphone audio: 16-bit little-endian PCM at 16 kHz.
+    public static func audio(_ pcm16: Data) throws -> String {
+        try JSON.encode(JSONValue.object(["realtimeInput": ["audio": [
+            "data": .string(pcm16.base64EncodedString()),
+            "mimeType": .string("audio/pcm;rate=\(inputRate)"),
+        ]]]))
+    }
+
+    /// The microphone paused (muted, or the Mac stopped listening).
+    public static func audioStreamEnd() throws -> String {
+        try JSON.encode(JSONValue.object(["realtimeInput": ["audioStreamEnd": true]]))
+    }
+
+    /// Something typed instead of said.
+    public static func text(_ s: String) throws -> String {
+        try JSON.encode(JSONValue.object(["realtimeInput": ["text": .string(s)]]))
+    }
+
+    /// When a tool's result should be spoken.
+    public enum Scheduling: String, Sendable {
+        /// Say it now, even mid-sentence.
+        case interrupt = "INTERRUPT"
+        /// Say it once he's finished what he's saying.
+        case whenIdle = "WHEN_IDLE"
+        /// Note it without saying anything.
+        case silent = "SILENT"
+    }
+
+    public static func toolResponse(id: String, name: String, result: JSONValue, scheduling: Scheduling? = nil) throws -> String {
+        var response: [String: JSONValue] = ["result": result]
+        if let scheduling { response["scheduling"] = .string(scheduling.rawValue) }
+        return try JSON.encode(JSONValue.object(["toolResponse": ["functionResponses": [[
+            "id": .string(id), "name": .string(name), "response": .object(response),
+        ]]]]))
+    }
+
+    /// Changes his instructions mid-conversation (e.g. the time of day, or what's on your calendar).
+    public static func contextUpdate(instruction: String) throws -> String {
+        try JSON.encode(JSONValue.object(["contextUpdate": ["systemInstruction": ["parts": [["text": .string(instruction)]]]]]))
+    }
+
+    // MARK: What comes back
+
+    public struct ToolCall: Sendable, Equatable {
+        public var id: String
+        public var name: String
+        public var args: JSONValue
+    }
+
+    public enum Event: Sendable, Equatable {
+        case ready
+        /// His voice: 16-bit PCM at 24 kHz.
+        case audio(Data)
+        /// What he's saying, as text, a piece at a time.
+        case said(String)
+        /// What he heard you say, a piece at a time.
+        case heard(String)
+        /// You talked over him: stop playing at once.
+        case interrupted
+        case generationComplete
+        case turnComplete
+        case toolCall(ToolCall)
+        case toolCancelled([String])
+        /// The connection will close soon; reconnect with the latest handle.
+        case goAway(seconds: Double?)
+        case resumable(handle: String)
+        case notResumable
+        /// You stopped talking (the voice's own speech detection).
+        case userStopped
+    }
+
+    /// Turns one server message into the events it carries (one message can carry several).
+    public static func events(from text: String) throws -> [Event] {
+        let m = try JSONDecoder().decode(ServerMessage.self, from: Data(text.utf8))
+        var out: [Event] = []
+        if m.setupComplete != nil { out.append(.ready) }
+        if let c = m.serverContent {
+            if let t = c.inputTranscription?.text, !t.isEmpty { out.append(.heard(t)) }
+            for p in c.modelTurn?.parts ?? [] {
+                if let d = p.inlineData, d.mimeType.hasPrefix("audio/pcm"), let pcm = Data(base64Encoded: d.data) {
+                    out.append(.audio(pcm))
+                }
+            }
+            if let t = c.outputTranscription?.text, !t.isEmpty { out.append(.said(t)) }
+            if c.interrupted == true { out.append(.interrupted) }
+            if c.generationComplete == true { out.append(.generationComplete) }
+            if c.turnComplete == true { out.append(.turnComplete) }
+        }
+        for f in m.toolCall?.functionCalls ?? [] {
+            out.append(.toolCall(ToolCall(id: f.id ?? "", name: f.name, args: f.args ?? .object([:]))))
+        }
+        if let ids = m.toolCallCancellation?.ids, !ids.isEmpty { out.append(.toolCancelled(ids)) }
+        if let g = m.goAway { out.append(.goAway(seconds: g.timeLeft.flatMap(Self.seconds))) }
+        if m.voiceActivity?.type == "ACTIVITY_END" { out.append(.userStopped) }
+        if let r = m.sessionResumptionUpdate {
+            if r.resumable == true, let h = r.newHandle, !h.isEmpty { out.append(.resumable(handle: h)) } else { out.append(.notResumable) }
+        }
+        return out
+    }
+
+    /// Protobuf durations arrive as strings like "4.5s".
+    static func seconds(_ s: String) -> Double? {
+        Double(s.trimmingCharacters(in: CharacterSet(charactersIn: "s ")))
+    }
+
+    struct ServerMessage: Decodable {
+        struct Empty: Decodable {}
+        struct Transcription: Decodable { var text: String? }
+        struct Blob: Decodable { var mimeType: String; var data: String }
+        struct Part: Decodable { var inlineData: Blob?; var text: String? }
+        struct Turn: Decodable { var parts: [Part]? }
+        struct Content: Decodable {
+            var modelTurn: Turn?
+            var inputTranscription: Transcription?
+            var outputTranscription: Transcription?
+            var interrupted: Bool?
+            var generationComplete: Bool?
+            var turnComplete: Bool?
+        }
+        struct Call: Decodable { var id: String?; var name: String; var args: JSONValue? }
+        struct Calls: Decodable { var functionCalls: [Call]? }
+        struct Cancel: Decodable { var ids: [String]? }
+        struct GoAway: Decodable { var timeLeft: String? }
+        struct Resumption: Decodable { var newHandle: String?; var resumable: Bool? }
+
+        var setupComplete: Empty?
+        var serverContent: Content?
+        var toolCall: Calls?
+        var toolCallCancellation: Cancel?
+        var goAway: GoAway?
+        var sessionResumptionUpdate: Resumption?
+        struct Activity: Decodable { var type: String? }
+        var voiceActivity: Activity?
+    }
+}

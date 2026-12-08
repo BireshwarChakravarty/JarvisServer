@@ -1,0 +1,246 @@
+#if os(macOS)
+import AppKit
+import JarvisKit
+import Metal
+import MetalKit
+import SwiftUI
+
+/// His light, drawn by the Mac's graphics chip: a glass sphere with living light inside. Its colour
+/// says who's talking or what he's doing; its energy follows the voices. Rendered natively in Metal,
+/// so it shows wherever the window does, and can be drawn off screen for checks.
+@MainActor
+final class CoreRenderer {
+    struct Look: Equatable {
+        var color: SIMD3<Float>
+        var accent: SIMD3<Float>
+        var energy: Float          // 0 calm … 1 vivid
+        var swirl: Float           // how fast the light moves
+
+        static func of(_ phase: Phase) -> Look {
+            func c(_ x: Design.RGB) -> SIMD3<Float> { SIMD3(Float(x.r), Float(x.g), Float(x.b)) }
+            switch phase {
+            case .standby: return Look(color: c(Design.him), accent: SIMD3(0.35, 0.55, 1.0), energy: 0.45, swirl: 0.35)
+            case .listening: return Look(color: c(Design.you), accent: SIMD3(1.0, 0.85, 0.6), energy: 0.8, swirl: 0.6)
+            case .thinking: return Look(color: c(Design.work), accent: SIMD3(0.55, 0.45, 1.0), energy: 0.7, swirl: 1.6)
+            case .speaking: return Look(color: c(Design.him), accent: SIMD3(0.85, 1.0, 1.0), energy: 0.95, swirl: 0.8)
+            case .off: return Look(color: SIMD3(0.45, 0.5, 0.55), accent: SIMD3(0.3, 0.33, 0.36), energy: 0.12, swirl: 0.08)
+            case .problem: return Look(color: c(Design.problem), accent: SIMD3(1.0, 0.45, 0.35), energy: 0.6, swirl: 0.5)
+            }
+        }
+    }
+
+    struct Uniforms {
+        var size: SIMD2<Float>
+        var time: Float
+        var level: Float
+        var color: SIMD4<Float>
+        var accent: SIMD4<Float>
+        var energy: Float
+        var swirl: Float
+        var phaseTime: Float
+        var pad: Float = 0
+    }
+
+    let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private let pipeline: MTLRenderPipelineState
+    private var look = Look.of(.standby)
+    private var target = Look.of(.standby)
+    private var level: Float = 0
+    private var levelTarget: Float = 0
+    private var flow: Float = 0               // accumulated swirl, so speed changes never jump
+    private var last = CACurrentMediaTime()
+    private let start = CACurrentMediaTime()
+
+    init?() {
+        guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue() else { return nil }
+        device = d
+        queue = q
+        do {
+            let lib = try d.makeLibrary(source: Self.shader, options: nil)
+            let p = MTLRenderPipelineDescriptor()
+            p.vertexFunction = lib.makeFunction(name: "coreVertex")
+            p.fragmentFunction = lib.makeFunction(name: "coreFragment")
+            let a = p.colorAttachments[0]!
+            a.pixelFormat = .bgra8Unorm
+            a.isBlendingEnabled = true                       // premultiplied light over the room
+            a.sourceRGBBlendFactor = .one
+            a.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            a.sourceAlphaBlendFactor = .one
+            a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            pipeline = try d.makeRenderPipelineState(descriptor: p)
+        } catch {
+            NSLog("JARVIS: the light's shader didn't build: \(error)")
+            return nil
+        }
+    }
+
+    func set(phase: Phase) { target = .of(phase) }
+    func set(level: Float) { levelTarget = max(0, min(1, level)) }
+
+    /// Moves the look toward its target: colour over most of a second, sound almost at once.
+    private func step() -> Float {
+        let now = CACurrentMediaTime()
+        let dt = Float(min(0.1, now - last))
+        last = now
+        let k = 1 - exp(-dt * 3.2)
+        look.color += (target.color - look.color) * k
+        look.accent += (target.accent - look.accent) * k
+        look.energy += (target.energy - look.energy) * k
+        look.swirl += (target.swirl - look.swirl) * k
+        let attack: Float = levelTarget > level ? 18 : 6
+        level += (levelTarget - level) * (1 - exp(-dt * attack))
+        flow += dt * look.swirl
+        return Float(now - start)
+    }
+
+    private func uniforms(_ size: CGSize, time: Float) -> Uniforms {
+        Uniforms(size: SIMD2(Float(size.width), Float(size.height)), time: time, level: level,
+                 color: SIMD4(look.color, 1), accent: SIMD4(look.accent, 1),
+                 energy: look.energy, swirl: look.swirl, phaseTime: flow)
+    }
+
+    func draw(in view: MTKView) {
+        let t = step()
+        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
+              let buf = queue.makeCommandBuffer(), let enc = buf.makeRenderCommandEncoder(descriptor: pass) else { return }
+        var u = uniforms(view.drawableSize, time: t)
+        enc.setRenderPipelineState(pipeline)
+        enc.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        enc.endEncoding()
+        buf.present(drawable)
+        buf.commit()
+    }
+
+    /// Draws one frame off screen (for checks and photographs): the light as it looks in `phase`.
+    func image(_ phase: Phase, size: Int, level: Float = 0.5, time: Float = 3) -> CGImage? {
+        let saved = (look, target, self.level)
+        defer { (look, target, self.level) = saved }
+        look = .of(phase); target = look; self.level = level
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: size, height: size, mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
+        d.storageMode = .shared
+        guard let tex = device.makeTexture(descriptor: d), let buf = queue.makeCommandBuffer() else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = tex
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: Design.ink.r, green: Design.ink.g, blue: Design.ink.b, alpha: 1)
+        pass.colorAttachments[0].storeAction = .store
+        guard let enc = buf.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        var u = uniforms(CGSize(width: size, height: size), time: time)
+        u.phaseTime = time * look.swirl
+        enc.setRenderPipelineState(pipeline)
+        enc.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        enc.endEncoding()
+        buf.commit()
+        buf.waitUntilCompleted()
+        var bytes = [UInt8](repeating: 0, count: size * size * 4)
+        tex.getBytes(&bytes, bytesPerRow: size * 4, from: MTLRegionMake2D(0, 0, size, size), mipmapLevel: 0)
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size * 4,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: info, provider: provider,
+                       decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    static let shader = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    struct VOut { float4 pos [[position]]; float2 p; };
+    struct U { float2 size; float time; float level; float4 color; float4 accent; float energy; float swirl; float flow; float pad; };
+
+    vertex VOut coreVertex(uint id [[vertex_id]]) {
+        float2 v[3] = { float2(-1, -1), float2(3, -1), float2(-1, 3) };
+        VOut o; o.pos = float4(v[id], 0, 1); o.p = v[id]; return o;
+    }
+
+    float hash(float3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+    float noise(float3 x) {
+        float3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(mix(hash(i + float3(0,0,0)), hash(i + float3(1,0,0)), f.x),
+                       mix(hash(i + float3(0,1,0)), hash(i + float3(1,1,0)), f.x), f.y),
+                   mix(mix(hash(i + float3(0,0,1)), hash(i + float3(1,0,1)), f.x),
+                       mix(hash(i + float3(0,1,1)), hash(i + float3(1,1,1)), f.x), f.y), f.z);
+    }
+    float fbm(float3 p) {
+        float s = 0, a = 0.5;
+        for (int i = 0; i < 5; i++) { s += a * noise(p); p = p * 2.03 + float3(1.7, 9.2, 3.1); a *= 0.5; }
+        return s;
+    }
+    float3 rotY(float3 p, float a) { float c = cos(a), s = sin(a); return float3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z); }
+
+    fragment float4 coreFragment(VOut in [[stage_in]], constant U& u [[buffer(0)]]) {
+        float m = min(u.size.x, u.size.y);
+        float2 p = in.p * u.size / m;                       // square units, centred
+        float R = 0.56 * (1.0 + 0.035 * u.level + 0.012 * sin(u.time * 1.3));
+        float r = length(p);
+        float3 col = u.color.rgb, acc = u.accent.rgb;
+        float3 light = float3(0);
+        float alpha = 0;
+
+        if (r < R) {
+            float z = sqrt(R * R - r * r);
+            float3 n = normalize(float3(p, z));
+            // the light inside: warped, flowing filaments on a slowly turning sphere
+            float3 q = rotY(n * 1.7, u.flow * 0.35);
+            float3 w = float3(fbm(q + u.flow * 0.12), fbm(q + float3(5.2, 1.3, 2.8) - u.flow * 0.1), fbm(q + float3(2.1, 7.7, 4.4)));
+            float f = fbm(q * 1.6 + 2.4 * w);
+            float veins = pow(1.0 - abs(f - 0.5) * 2.0, 6.0);           // bright thin filaments
+            float body = smoothstep(0.25, 0.85, f);
+            float depth = z / R;                                      // 1 at the centre facing you
+            float heart = exp(-r * r / (R * R) * (3.2 - 1.6 * u.energy));
+            float rim = pow(1.0 - depth, 2.6);
+            float e = 0.55 + 0.45 * u.energy + 0.35 * u.level;
+            light = col * (0.10 + 0.55 * body * depth) * e
+                  + acc * veins * (0.55 + 0.9 * u.level) * e
+                  + float3(1.0) * heart * (0.25 + 0.55 * u.energy + 0.5 * u.level)
+                  + mix(col, float3(1), 0.35) * rim * 0.9;
+            // glass: a soft highlight up and to the left
+            float spec = pow(max(0.0, dot(n, normalize(float3(-0.45, 0.55, 0.7)))), 40.0);
+            light += float3(spec) * 0.35;
+            alpha = 1.0;
+            // antialiased edge
+            float edge = smoothstep(R, R - 1.5 / m * 2.0, r);
+            light *= edge; alpha *= edge;
+        }
+        // the glow the light throws into the room
+        float d = max(0.0, r - R);
+        float halo = exp(-d * (5.0 - 1.5 * u.energy - 1.2 * u.level)) * (0.32 + 0.35 * u.energy + 0.4 * u.level);
+        float ring = exp(-pow((r - R * (1.16 + 0.06 * u.level)) * 60.0, 2.0)) * 0.25 * (0.3 + u.level);
+        float3 glow = col * (halo + ring) * smoothstep(0.0, 0.02, d + 0.001);
+        float3 outc = light + glow * (1.0 - alpha);
+        float outa = max(alpha, clamp(max(max(glow.r, glow.g), glow.b), 0.0, 1.0));
+        return float4(min(outc, float3(1.0)), outa);
+    }
+    """
+}
+
+/// The light in a SwiftUI view.
+struct CoreView: NSViewRepresentable {
+    let renderer: CoreRenderer
+
+    func makeNSView(context: Context) -> MTKView {
+        let v = MTKView(frame: .zero, device: renderer.device)
+        v.colorPixelFormat = .bgra8Unorm
+        v.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        v.layer?.isOpaque = false
+        v.preferredFramesPerSecond = 60
+        v.delegate = context.coordinator
+        return v
+    }
+
+    func updateNSView(_ v: MTKView, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(renderer) }
+
+    final class Coordinator: NSObject, MTKViewDelegate {
+        let renderer: CoreRenderer
+        init(_ r: CoreRenderer) { renderer = r }
+        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+        func draw(in view: MTKView) { MainActor.assumeIsolated { renderer.draw(in: view) } }
+    }
+}
+#endif

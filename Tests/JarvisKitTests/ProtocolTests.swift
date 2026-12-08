@@ -1,0 +1,137 @@
+import Foundation
+import Testing
+@testable import JarvisKit
+
+@Suite struct GeminiLiveWire {
+    func object(_ s: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(s.utf8)) }
+
+    @Test func setupMatchesTheDocumentedShape() throws {
+        let m = try object(Live.Setup(voice: "Puck", languageCode: "en-GB", instruction: "Be brief.",
+                                      tools: [Conversation.doTask], resumeHandle: nil).message())
+        let s = try #require(m["setup"])
+        #expect(s["model"] == "models/gemini-4-live")
+        #expect(s["generationConfig"]?["responseModalities"] == ["AUDIO"])
+        #expect(s["generationConfig"]?["speechConfig"]?["voiceConfig"]?["prebuiltVoiceConfig"]?["voiceName"] == "Puck")
+        #expect(s["generationConfig"]?["speechConfig"]?["languageCode"] == "en-GB")
+        // fast mode: no thinking level, so tool results can be scheduled
+        #expect(s["generationConfig"]?["thinkingConfig"] == nil)
+        #expect(s["systemInstruction"]?["parts"] == [["text": "Be brief."]])
+        #expect(s["sessionResumption"] == [:])
+        #expect(s["contextWindowCompression"] == ["slidingWindow": [:]])
+        #expect(s["inputAudioTranscription"] == [:])
+        #expect(s["outputAudioTranscription"] == [:])
+        guard case .array(let tools)? = s["tools"] else { Issue.record("no tools"); return }
+        #expect(tools.count == 2)
+        let decl = tools[0]["functionDeclarations"]
+        guard case .array(let fns)? = decl else { Issue.record("no declarations"); return }
+        #expect(fns[0]["name"] == "do_task")
+        #expect(fns[0]["behavior"] == "NON_BLOCKING")
+        #expect(fns[0]["parameters"]?["required"] == ["request"])
+        #expect(tools[1] == ["googleSearch": [:]])
+        // never send settings the model rejects
+        #expect(s["proactivity"] == nil)
+        #expect(s["generationConfig"]?["enableAffectiveDialog"] == nil)
+    }
+
+    @Test func resumingCarriesTheHandle() throws {
+        let m = try object(Live.Setup(voice: "Puck", instruction: "x", resumeHandle: "abc").message())
+        #expect(m["setup"]?["sessionResumption"] == ["handle": "abc"])
+    }
+
+    @Test func audioIsBase64PCMAt16kHz() throws {
+        let pcm = Data([1, 0, 255, 127])
+        let m = try object(Live.audio(pcm))
+        #expect(m["realtimeInput"]?["audio"]?["mimeType"] == "audio/pcm;rate=16000")
+        #expect(m["realtimeInput"]?["audio"]?["data"]?.string.flatMap { Data(base64Encoded: $0) } == pcm)
+    }
+
+    @Test func toolResponseCarriesSchedulingInsideResponse() throws {
+        let m = try object(Live.toolResponse(id: "c1", name: "do_task", result: "done", scheduling: .whenIdle))
+        let r = m["toolResponse"]?["functionResponses"]
+        #expect(r == [["id": "c1", "name": "do_task", "response": ["result": "done", "scheduling": "WHEN_IDLE"]]])
+    }
+
+    @Test func contextUpdateUsesTheWireName() throws {
+        let m = try object(Live.contextUpdate(instruction: "New."))
+        #expect(m["contextUpdate"]?["systemInstruction"]?["parts"] == [["text": "New."]])
+    }
+
+    @Test func readsEveryServerEventInOrder() throws {
+        let audio = Data([0, 1, 2, 3]).base64EncodedString()
+        let msg = """
+        {"serverContent":{"inputTranscription":{"text":"what time"},"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"\(audio)"}}]},"outputTranscription":{"text":"It's"},"generationComplete":true,"turnComplete":true}}
+        """
+        #expect(try Live.events(from: msg) == [.heard("what time"), .audio(Data([0, 1, 2, 3])), .said("It's"), .generationComplete, .turnComplete])
+        #expect(try Live.events(from: #"{"setupComplete":{}}"#) == [.ready])
+        #expect(try Live.events(from: #"{"serverContent":{"interrupted":true}}"#) == [.interrupted])
+        #expect(try Live.events(from: #"{"toolCall":{"functionCalls":[{"id":"c1","name":"do_task","args":{"request":"x"}}]}}"#)
+                == [.toolCall(.init(id: "c1", name: "do_task", args: ["request": "x"]))])
+        #expect(try Live.events(from: #"{"toolCallCancellation":{"ids":["c1"]}}"#) == [.toolCancelled(["c1"])])
+        #expect(try Live.events(from: #"{"goAway":{"timeLeft":"5s"}}"#) == [.goAway(seconds: 5)])
+        #expect(try Live.events(from: #"{"sessionResumptionUpdate":{"newHandle":"h2","resumable":true}}"#) == [.resumable(handle: "h2")])
+        #expect(try Live.events(from: #"{"sessionResumptionUpdate":{"newHandle":"","resumable":false}}"#) == [.notResumable])
+        #expect(try Live.events(from: #"{"voiceActivity":{"type":"ACTIVITY_END"}}"#) == [.userStopped])
+        #expect(try Live.events(from: #"{"usageMetadata":{"totalTokenCount":5}}"#) == [])
+    }
+}
+
+@Suite struct ClaudeStreamWire {
+    @Test func argumentsUseThePlanNotAnAPIKey() {
+        let a = ClaudeStream.arguments(systemPrompt: "p", mcpConfig: nil, model: nil)
+        #expect(!a.contains("--bare"))
+        #expect(a.contains("stream-json"))
+        #expect(a.contains("--include-partial-messages"))
+    }
+
+    @Test func userLine() throws {
+        let v = try JSONDecoder().decode(JSONValue.self, from: Data(try ClaudeStream.userLine("hi \"there\"").utf8))
+        #expect(v == ["type": "user", "message": ["role": "user", "content": "hi \"there\""]])
+    }
+
+    @Test func readsTheLinesThatMatter() {
+        #expect(ClaudeStream.event(from: #"{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-5-5"}"#) == .started(session: "s1", model: "claude-opus-5-5"))
+        #expect(ClaudeStream.event(from: #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Done"}},"parent_tool_use_id":null}"#) == .text("Done"))
+        // a subagent's words are not the answer
+        #expect(ClaudeStream.event(from: #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"x"}},"parent_tool_use_id":"t1"}"#) == nil)
+        #expect(ClaudeStream.event(from: #"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","name":"mcp__jarvis__calendar"}},"parent_tool_use_id":null}"#) == .tool(name: "mcp__jarvis__calendar"))
+        #expect(ClaudeStream.event(from: #"{"type":"result","subtype":"success","is_error":false,"result":"Moved it."}"#) == .done(result: "Moved it.", ok: true))
+        #expect(ClaudeStream.event(from: #"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Not signed in"}"#) == .done(result: "Not signed in", ok: false))
+        #expect(ClaudeStream.event(from: #"{"type":"system","subtype":"api_retry","attempt":2,"error":"overloaded"}"#) == .retrying(reason: "overloaded", attempt: 2))
+        #expect(ClaudeStream.event(from: "not json") == nil)
+        #expect(ClaudeStream.event(from: #"{"type":"user"}"#) == nil)
+    }
+}
+
+@Suite struct Ears {
+    @Test func findsTheNameAndTheRequest() {
+        let w = WakeWord()
+        #expect(w.find(in: "Jarvis, what time is it?") == .init(command: "what time is it"))
+        #expect(w.find(in: "hey Jarvis um could you open mail") == .init(command: "could you open mail"))
+        #expect(w.find(in: "Jervis") == .init(command: ""))
+        #expect(w.find(in: "the service was nice") == nil)
+        #expect(w.find(in: "Jarvis stop. Jarvis play music") == .init(command: "play music"))
+    }
+
+    @Test func pcmRoundTripsAndClips() {
+        let f: [Float] = [0, 0.5, -0.5, 1, -1, 2]
+        let back = PCM.floats(PCM.int16(f))
+        #expect(back.count == 6)
+        #expect(abs(back[1] - 0.5) < 0.001)
+        #expect(abs(back[5] - 1) < 0.001)             // clipped, not wrapped
+        #expect(PCM.rms([]) == 0)
+        #expect(PCM.meter(0) == 0)
+        #expect(PCM.meter(1) == 1)
+        #expect(PCM.meter(0.01) > 0 && PCM.meter(0.01) < 0.5)
+    }
+
+    @Test func characterStaysInCharacter() {
+        let c = Character(address: "sir", city: "Kolkata", timeZone: TimeZone(identifier: "Asia/Kolkata")!)
+        let v = c.voice(now: Date(timeIntervalSince1970: 1_796_740_000))
+        #expect(v.contains("do_task"))
+        #expect(v.contains("Asia/Kolkata"))
+        #expect(v.contains("24-hour"))
+        #expect(v.contains("Kolkata"))
+        #expect(!v.contains("Iron Man"))                     // an original character, not a film's
+        #expect(c.brain().contains("one to three short plain sentences"))
+    }
+}

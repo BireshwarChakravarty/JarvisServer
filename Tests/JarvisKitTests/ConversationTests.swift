@@ -1,0 +1,164 @@
+import Foundation
+import Testing
+@testable import JarvisKit
+
+/// Walks the conversation through real situations and checks what he does at each step.
+@Suite struct ConversationRules {
+    var c = Conversation()
+    var t: Double = 100
+
+    mutating func go(_ i: Conversation.Input, after dt: Double = 0.1) -> [Conversation.Effect] {
+        t += dt
+        return c.handle(i, now: t)
+    }
+
+    /// Wakes him and completes the connection.
+    mutating func wake() {
+        _ = go(.heardOnMac("Jarvis what's on today"))
+        _ = go(.live(.ready))
+    }
+
+    @Test mutating func nothingLeavesTheMacUntilHisName() {
+        #expect(go(.heardOnMac("the weather is lovely")) == [])
+        #expect(c.phase == .standby)
+        #expect(go(.tick, after: 60) == [])
+    }
+
+    @Test mutating func hisNameOpensTheVoiceAndThenTheMicrophone() {
+        #expect(go(.heardOnMac("Jarvis what's on today")) == [.connectLive(resume: nil)])
+        #expect(c.phase == .listening)
+        // the microphone opens only once the voice is ready to hear it
+        #expect(go(.live(.ready)) == [.streamMic(true)])
+        // a second "Jarvis" while connecting or talking doesn't reconnect
+        #expect(go(.heardOnMac("Jarvis")) == [])
+    }
+
+    @Test mutating func aWholeExchange() {
+        wake()
+        _ = go(.live(.heard("What's on today?")))
+        #expect(c.heard == "What's on today?")
+        _ = go(.live(.userStopped))
+        #expect(c.phase == .thinking)
+        let pcm = Data([1, 2])
+        #expect(go(.live(.audio(pcm))) == [.play(pcm)])
+        #expect(c.phase == .speaking)
+        _ = go(.live(.said("Two meetings, sir.")))
+        _ = go(.live(.turnComplete))
+        #expect(c.phase == .speaking)                 // still playing what he said
+        _ = go(.playbackDrained)
+        #expect(c.phase == .listening)                // waiting for a follow-up
+        // a follow-up is a new request: the old words clear
+        _ = go(.live(.heard("And tomorrow?")))
+        #expect(c.heard == "And tomorrow?")
+        #expect(c.said == "")
+    }
+
+    @Test mutating func talkingOverHimStopsHimAtOnce() {
+        wake()
+        _ = go(.live(.audio(Data([1]))))
+        #expect(go(.live(.interrupted)) == [.stopPlayback])
+        #expect(c.phase == .listening)
+    }
+
+    @Test mutating func aQuietSpellEndsTheConversationAndClosesTheMicrophone() {
+        wake()
+        _ = go(.live(.audio(Data([1]))))
+        _ = go(.live(.turnComplete))
+        _ = go(.playbackDrained)
+        #expect(go(.tick, after: 3) == [])            // too soon
+        let fx = go(.tick, after: 9)
+        #expect(fx.first == .streamMic(false))
+        #expect(fx.contains(.disconnectLive))
+        #expect(c.phase == .standby)
+    }
+
+    @Test mutating func workRunsInTheBackgroundAndItsResultComesBack() throws {
+        wake()
+        let call = Live.ToolCall(id: "c1", name: "do_task", args: ["request": "Move the 15:00 meeting to 16:00."])
+        #expect(go(.live(.toolCall(call))) == [.startJob(id: "c1", request: "Move the 15:00 meeting to 16:00.")])
+        #expect(c.jobs.first?.status == .working)
+        _ = go(.brain(jobID: "c1", .tool(name: "Calendar")))
+        #expect(c.jobs.first?.step == "Calendar")
+        // he's talking about something else when it finishes: it's said once he's free
+        _ = go(.live(.audio(Data([1]))))
+        let fx = go(.brain(jobID: "c1", .done(result: "Moved to 16:00.", ok: true)))
+        let expected = try Live.toolResponse(id: "c1", name: "do_task", result: ["ok": true, "result": "Moved to 16:00."], scheduling: .whenIdle)
+        #expect(fx == [.send(expected)])
+        #expect(c.jobs.first?.status == .done)
+    }
+
+    @Test mutating func aResultArrivingWhileYouWaitIsSaidAtOnce() throws {
+        wake()
+        _ = go(.live(.toolCall(.init(id: "c2", name: "do_task", args: ["request": "x"]))))
+        _ = go(.live(.turnComplete))
+        let fx = go(.brain(jobID: "c2", .done(result: "Done.", ok: true)))
+        #expect(fx == [.send(try Live.toolResponse(id: "c2", name: "do_task", result: ["ok": true, "result": "Done."], scheduling: .interrupt))])
+    }
+
+    @Test mutating func backgroundWorkKeepsTheVoiceConnectedAfterTheConversation() {
+        wake()
+        _ = go(.live(.toolCall(.init(id: "c3", name: "do_task", args: ["request": "x"]))))
+        _ = go(.live(.turnComplete))
+        let fx = go(.tick, after: 20)
+        #expect(fx.contains(.streamMic(false)))
+        #expect(!fx.contains(.disconnectLive))        // the result still has to be said
+        #expect(c.phase == .standby)
+    }
+
+    @Test mutating func aFailedJobIsReportedNotHidden() throws {
+        wake()
+        _ = go(.live(.toolCall(.init(id: "c4", name: "do_task", args: ["request": "x"]))))
+        let fx = go(.brainFailed(jobID: "c4", reason: "Claude Code isn't signed in."))
+        #expect(fx.count == 1)
+        #expect(c.jobs.first?.status == .failed)
+    }
+
+    @Test mutating func unknownToolsAreRefused() throws {
+        wake()
+        let fx = go(.live(.toolCall(.init(id: "z", name: "format_disk", args: [:]))))
+        #expect(fx == [.send(try Live.toolResponse(id: "z", name: "format_disk", result: ["ok": false, "error": "No such tool."]))])
+        #expect(c.jobs.isEmpty)
+    }
+
+    @Test mutating func cancelledJobsStop() {
+        wake()
+        _ = go(.live(.toolCall(.init(id: "c5", name: "do_task", args: ["request": "x"]))))
+        #expect(go(.live(.toolCancelled(["c5"]))) == [.cancelJob(id: "c5")])
+        #expect(c.jobs.first?.status == .failed)
+    }
+
+    @Test mutating func muteSilencesEverythingAndHisNameIsIgnored() {
+        wake()
+        _ = go(.live(.audio(Data([1]))))
+        let fx = go(.mute(true))
+        #expect(fx.contains(.streamMic(false)))
+        #expect(fx.contains(.stopPlayback))
+        #expect(c.phase == .off)
+        _ = go(.liveClosed(reason: nil))
+        #expect(go(.heardOnMac("Jarvis hello")) == [])
+        _ = go(.mute(false))
+        #expect(c.phase == .standby)
+    }
+
+    @Test mutating func typingWorksWithoutTheMicrophone() throws {
+        #expect(go(.typed("  what's the time  ")) == [.connectLive(resume: nil)])
+        #expect(c.phase == .thinking)
+        let fx = go(.live(.ready))
+        #expect(fx == [.streamMic(true), .send(try Live.text("what's the time"))])
+    }
+
+    @Test mutating func aDroppedConnectionResumesWhereItWas() {
+        wake()
+        _ = go(.live(.resumable(handle: "h1")))
+        _ = go(.live(.heard("tell me")))
+        let fx = go(.liveClosed(reason: nil))
+        #expect(fx.contains(.streamMic(false)))
+        #expect(fx.contains(.connectLive(resume: "h1")))
+    }
+
+    @Test mutating func aFailureDuringAConversationIsShown() {
+        wake()
+        _ = go(.liveClosed(reason: "No internet"))
+        #expect(c.phase == .problem("No internet"))
+    }
+}
