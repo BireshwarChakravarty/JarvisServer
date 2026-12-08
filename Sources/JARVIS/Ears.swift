@@ -80,13 +80,17 @@ final class Ears {
     /// The older recogniser, kept on the Mac (`requiresOnDeviceRecognition`).
     private func startLegacy() {
         let r = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
-        guard let r, r.supportsOnDeviceRecognition else {
+        // GitHub's virtual Macs can't recognise speech on-device at all. Only for the build's check
+        // (recorded speech, never a microphone) may Apple's servers recognise the test sentence.
+        let buildCheck = ProcessInfo.processInfo.environment["JARVIS_TEST_SPEECH"] != nil
+        guard let r, r.supportsOnDeviceRecognition || buildCheck else {
             onProblem?("This Mac can't recognise speech on-device, so he can't hear his name. Typing still works.")
             return
         }
+        Log.info("ears", "speech recognition permission: \(SFSpeechRecognizer.authorizationStatus().rawValue == 3 ? "allowed" : "\(SFSpeechRecognizer.authorizationStatus().rawValue)")")
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
-        req.requiresOnDeviceRecognition = true
+        req.requiresOnDeviceRecognition = r.supportsOnDeviceRecognition || !buildCheck
         req.taskHint = .dictation
         recognizer = r
         request = req
@@ -96,6 +100,7 @@ final class Ears {
         task = r.recognitionTask(with: req) { [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let ended = error != nil || result?.isFinal == true
+            if let error { Log.info("ears", "recogniser: \(error.localizedDescription)") }
             Task { @MainActor in
                 guard let self else { return }
                 if let text { self.onText?(text) }
