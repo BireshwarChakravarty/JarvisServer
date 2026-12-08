@@ -42,7 +42,8 @@ jobs:
           for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
             sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('kTCCServiceScreenCapture', 'com.jarvis.mac', 0, 2, 3, 1, 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));" || true
           done
-          open -W dist/JARVIS.app --args --photos "$RUNNER_TEMP/photos"
+          open -W --stdout "$RUNNER_TEMP/photos-out.txt" --stderr "$RUNNER_TEMP/photos-out.txt" dist/JARVIS.app --args --photos "$RUNNER_TEMP/photos"
+          cat "$RUNNER_TEMP/photos-out.txt" 2>/dev/null | tail -40
           n=$(ls "$RUNNER_TEMP/photos"/window-*.png 2>/dev/null | wc -l | tr -d ' ')
           echo "$n window photographs"
           [ "$n" = 6 ]
@@ -63,9 +64,11 @@ jobs:
       - name: If the app crashed, macOS's crash report
         if: failure()
         run: |
-          for f in $(ls -t "$HOME"/Library/Logs/DiagnosticReports/JARVIS* 2>/dev/null | head -2); do
-            echo "==== $f"; head -c 6000 "$f"; echo
+          sleep 8
+          for f in $(ls -t "$HOME"/Library/Logs/DiagnosticReports/JARVIS* /Library/Logs/DiagnosticReports/JARVIS* 2>/dev/null | head -2); do
+            echo "==== $f"; head -c 8000 "$f"; echo
           done
+          echo "---- JARVIS's log ----"; tail -40 "$HOME/Library/Logs/JARVIS/jarvis.log" 2>/dev/null || true
       - name: Keep the photographs
         if: always()
         uses: actions/upload-artifact@v4
