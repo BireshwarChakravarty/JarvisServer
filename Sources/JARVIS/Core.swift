@@ -175,44 +175,49 @@ final class CoreRenderer {
     fragment float4 coreFragment(VOut in [[stage_in]], constant U& u [[buffer(0)]]) {
         float m = min(u.size.x, u.size.y);
         float2 p = in.p * u.size / m;                       // square units, centred
-        float R = 0.56 * (1.0 + 0.035 * u.level + 0.012 * sin(u.time * 1.3));
+        float R = 0.54 * (1.0 + 0.03 * u.level + 0.01 * sin(u.time * 1.3));
         float r = length(p);
+        float px = 2.0 / m;                                 // one pixel, for antialiasing
         float3 col = u.color.rgb, acc = u.accent.rgb;
-        float3 light = float3(0);
-        float alpha = 0;
+        float e = 0.45 + 0.4 * u.energy + 0.45 * u.level;
 
-        if (r < R) {
-            float z = sqrt(R * R - r * r);
-            float3 n = normalize(float3(p, z));
-            // the light inside: warped, flowing filaments on a slowly turning sphere
-            float3 q = rotY(n * 1.7, u.flow * 0.35);
-            float3 w = float3(fbm(q + u.flow * 0.12), fbm(q + float3(5.2, 1.3, 2.8) - u.flow * 0.1), fbm(q + float3(2.1, 7.7, 4.4)));
-            float f = fbm(q * 1.6 + 2.4 * w);
-            float veins = pow(1.0 - abs(f - 0.5) * 2.0, 6.0);           // bright thin filaments
-            float body = smoothstep(0.25, 0.85, f);
-            float depth = z / R;                                      // 1 at the centre facing you
-            float heart = exp(-r * r / (R * R) * (3.2 - 1.6 * u.energy));
-            float rim = pow(1.0 - depth, 2.6);
-            float e = 0.55 + 0.45 * u.energy + 0.35 * u.level;
-            light = col * (0.10 + 0.55 * body * depth) * e
-                  + acc * veins * (0.55 + 0.9 * u.level) * e
-                  + float3(1.0) * heart * (0.25 + 0.55 * u.energy + 0.5 * u.level)
-                  + mix(col, float3(1), 0.35) * rim * 0.9;
-            // glass: a soft highlight up and to the left
-            float spec = pow(max(0.0, dot(n, normalize(float3(-0.45, 0.55, 0.7)))), 40.0);
-            light += float3(spec) * 0.35;
-            alpha = 1.0;
-            // antialiased edge
-            float edge = smoothstep(R, R - 1.5 / m * 2.0, r);
-            light *= edge; alpha *= edge;
+        // inside the glass
+        float3 inside = float3(0);
+        if (r < R + px) {
+            float rr = min(r, R);
+            float z = sqrt(max(0.0, R * R - rr * rr));
+            float3 n = float3(p / R, z / R);
+            float depth = n.z;                               // 1 facing you, 0 at the edge
+            // two shells of light at different depths turn at different speeds: parallax gives volume
+            float3 q1 = rotY(n * 1.6, u.flow * 0.30);
+            float3 w1 = float3(fbm(q1 + u.flow * 0.10), fbm(q1 + float3(5.2, 1.3, 2.8)), fbm(q1 + float3(2.1, 7.7, 4.4) - u.flow * 0.08));
+            float f1 = fbm(q1 * 1.4 + 2.2 * w1);
+            float3 q2 = rotY(n * 0.9 + float3(3.0), -u.flow * 0.18);
+            float f2 = fbm(q2 * 2.0 + 1.5 * w1.zxy);
+            float v1 = pow(max(0.0, 1.0 - abs(f1 - 0.52) * 7.0), 3.0);   // thin bright filaments
+            float v2 = pow(max(0.0, 1.0 - abs(f2 - 0.5) * 5.0), 2.0) * 0.55;
+            float heart = exp(-(rr * rr) / (R * R) * (11.0 - 4.0 * u.energy - 3.0 * u.level));
+            float rim = pow(1.0 - depth, 3.0);
+            float3 c = col * 0.05                                      // dark tinted glass
+                     + col * (0.18 + 0.25 * depth) * smoothstep(0.35, 0.75, f1) * e
+                     + mix(col, acc, 0.5) * v1 * (1.0 + 0.8 * u.level) * e * (0.35 + 0.65 * depth)
+                     + acc * v2 * e * depth
+                     + mix(col, float3(1.0), 0.35) * heart * (0.45 + 0.45 * u.energy + 0.45 * u.level)
+                     + col * rim * (0.55 + 0.5 * u.energy);
+            float spec = pow(max(0.0, dot(n, normalize(float3(-0.5, 0.6, 0.62)))), 60.0);
+            c += float3(spec) * 0.45;
+            inside = 1.0 - exp(-c * 1.6);                              // soft highlights, never flat white
         }
-        // the glow the light throws into the room
+        float cover = smoothstep(R + px, R - px, r);                  // antialiased edge
+
+        // the light it throws into the room, starting right at the glass with no seam
         float d = max(0.0, r - R);
-        float halo = exp(-d * (5.0 - 1.5 * u.energy - 1.2 * u.level)) * (0.32 + 0.35 * u.energy + 0.4 * u.level);
-        float ring = exp(-pow((r - R * (1.16 + 0.06 * u.level)) * 60.0, 2.0)) * 0.25 * (0.3 + u.level);
-        float3 glow = col * (halo + ring) * smoothstep(0.0, 0.02, d + 0.001);
-        float3 outc = light + glow * (1.0 - alpha);
-        float outa = max(alpha, clamp(max(max(glow.r, glow.g), glow.b), 0.0, 1.0));
+        float halo = exp(-d * (9.0 - 3.0 * u.energy - 2.5 * u.level)) * (0.22 + 0.22 * u.energy + 0.3 * u.level);
+        float ringR = R * (1.13 + 0.05 * u.level);
+        float ring = exp(-pow((r - ringR) / (px * 1.6 + 0.004), 2.0)) * (0.18 + 0.4 * u.level) * u.energy;
+        float3 glow = col * (halo + ring);
+        float3 outc = inside * cover + glow * (1.0 - cover);
+        float outa = cover + (1.0 - cover) * clamp(max(max(glow.r, glow.g), glow.b), 0.0, 1.0);
         return float4(min(outc, float3(1.0)), outa);
     }
     """

@@ -1,0 +1,157 @@
+#if os(macOS)
+import AVFoundation
+import JarvisKit
+
+/// The microphone and the speaker, through one engine so Apple's voice processing can remove his
+/// own voice from what the microphone hears (echo cancellation, noise suppression, gain control).
+///
+/// Microphone audio comes out as 16 kHz mono 16-bit PCM in ~100 ms chunks, the format both the
+/// voice (Gemini) and the Mac's speech recognition take. The last few seconds are kept, so when you
+/// say "Jarvis, what's on today?" the whole sentence can be sent, not just what follows the name.
+/// His voice goes in as 24 kHz 16-bit PCM and is played as it arrives.
+final class AudioEngine: @unchecked Sendable {
+    /// 16 kHz mono 16-bit PCM, about 100 ms at a time. Called on the audio thread.
+    var onMic: ((Data, AVAudioPCMBuffer) -> Void)?
+    /// Everything he said has finished playing. Called on the main thread.
+    var onDrained: (() -> Void)?
+    /// Whether echo cancellation is actually running.
+    private(set) var echoCancelling = false
+    private(set) var running = false
+
+    private let engine = AVAudioEngine()
+    private let player = AVAudioPlayerNode()
+    private let micFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+    private let voiceFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(Live.outputRate), channels: 1, interleaved: false)!
+    private var converter: AVAudioConverter?
+    private let lock = NSLock()
+    private var ring = Data()                         // the last few seconds, 16 kHz s16le
+    private let ringBytes = 16_000 * 2 * 3            // 3 s
+    private var pending = Data()                      // under 100 ms, waiting to be a chunk
+    private var queued = 0                            // buffers scheduled and not yet played
+    private var generation = 0                        // bumps on stop, so stale completions are ignored
+    private var micLevelValue: Float = 0
+    private var outLevelValue: Float = 0
+
+    var micLevel: Float { lock.withLock { micLevelValue } }
+    var outLevel: Float { lock.withLock { outLevelValue } }
+    var isPlaying: Bool { lock.withLock { queued > 0 } }
+
+    init() {
+        engine.attach(player)
+    }
+
+    /// Starts the engine, with echo cancellation if this Mac's audio devices allow it.
+    func start() throws {
+        guard !running else { return }
+        do {
+            try engine.inputNode.setVoiceProcessingEnabled(true)   // must be set while stopped
+            echoCancelling = engine.inputNode.isVoiceProcessingEnabled
+        } catch {
+            echoCancelling = false
+            NSLog("JARVIS: echo cancellation unavailable: \(error.localizedDescription)")
+        }
+        engine.connect(player, to: engine.mainMixerNode, format: voiceFormat)
+        let input = engine.inputNode
+        let inFormat = input.outputFormat(forBus: 0)
+        guard inFormat.sampleRate > 0, inFormat.channelCount > 0 else { throw Problem.noMicrophone }
+        converter = AVAudioConverter(from: inFormat, to: micFormat)
+        input.installTap(onBus: 0, bufferSize: 1024, format: inFormat) { [weak self] buffer, _ in
+            self?.capture(buffer)
+        }
+        engine.prepare()
+        try engine.start()
+        running = true
+        // macOS lowers other apps' audio while voice processing runs; keep that gentle
+        if echoCancelling {
+            var ducking = AVAudioVoiceProcessingOtherAudioDuckingConfiguration()
+            ducking.enableAdvancedDucking = true
+            ducking.duckingLevel = .min
+            input.voiceProcessingOtherAudioDuckingConfiguration = ducking
+        }
+    }
+
+    func stop() {
+        guard running else { return }
+        stopPlayback()
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        running = false
+    }
+
+    enum Problem: LocalizedError {
+        case noMicrophone
+        var errorDescription: String? { "No microphone is available." }
+    }
+
+    // MARK: Microphone
+
+    private func capture(_ buffer: AVAudioPCMBuffer) {
+        guard let converter else { return }
+        let ratio = micFormat.sampleRate / buffer.format.sampleRate
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
+        guard let out = AVAudioPCMBuffer(pcmFormat: micFormat, frameCapacity: capacity) else { return }
+        var fed = false
+        var err: NSError?
+        converter.convert(to: out, error: &err) { _, status in
+            if fed { status.pointee = .noDataNow; return nil }
+            fed = true
+            status.pointee = .haveData
+            return buffer
+        }
+        guard err == nil, out.frameLength > 0, let ch = out.floatChannelData?[0] else { return }
+        let samples = Array(UnsafeBufferPointer(start: ch, count: Int(out.frameLength)))
+        let pcm = PCM.int16(samples)
+        let level = PCM.meter(PCM.rms(samples))
+        var chunks: [Data] = []
+        lock.withLock {
+            micLevelValue = level
+            ring.append(pcm)
+            if ring.count > ringBytes { ring.removeFirst(ring.count - ringBytes) }
+            pending.append(pcm)
+            while pending.count >= 3_200 {                    // 100 ms
+                chunks.append(pending.prefix(3_200))
+                pending.removeFirst(3_200)
+            }
+        }
+        for c in chunks { onMic?(Data(c), out) }
+    }
+
+    /// The last `seconds` of microphone audio.
+    func recent(_ seconds: Double) -> Data {
+        lock.withLock {
+            let n = min(ring.count, Int(16_000 * 2 * seconds) & ~1)
+            return Data(ring.suffix(n))
+        }
+    }
+
+    // MARK: His voice
+
+    /// Plays a piece of his voice (24 kHz s16le) right after what's already queued.
+    func play(_ pcm16: Data) {
+        let samples = PCM.floats(pcm16)
+        guard !samples.isEmpty, running,
+              let buf = AVAudioPCMBuffer(pcmFormat: voiceFormat, frameCapacity: AVAudioFrameCount(samples.count)) else { return }
+        buf.frameLength = AVAudioFrameCount(samples.count)
+        samples.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+        let level = PCM.meter(PCM.rms(samples))
+        let gen: Int = lock.withLock { queued += 1; outLevelValue = level; return generation }
+        player.scheduleBuffer(buf, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            guard let self else { return }
+            let drained: Bool = self.lock.withLock {
+                guard gen == self.generation else { return false }
+                self.queued = max(0, self.queued - 1)
+                if self.queued == 0 { self.outLevelValue = 0 }
+                return self.queued == 0
+            }
+            if drained { DispatchQueue.main.async { self.onDrained?() } }
+        }
+        if !player.isPlaying { player.play() }
+    }
+
+    /// Silences him at once (you talked over him) and drops whatever was queued.
+    func stopPlayback() {
+        lock.withLock { generation += 1; queued = 0; outLevelValue = 0 }
+        player.stop()
+    }
+}
+#endif
