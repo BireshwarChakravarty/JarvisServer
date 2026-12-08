@@ -295,7 +295,9 @@ final class CoreLayerView: NSView {
         observers = []
         guard let w = window else { stop(); return }
         metal?.contentsScale = w.backingScaleFactor
-        let update: (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.updateVisibility() } }
+        let update: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateVisibility() }
+        }
         for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
                      NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeKeyNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: w, queue: .main, using: update))

@@ -60,6 +60,12 @@ jobs:
           done
           python3 -m venv "$RUNNER_TEMP/e2e/py" && "$RUNNER_TEMP/e2e/py/bin/pip" -q install websockets
           EARS_REQUIRED=${{ matrix.runner == 'macos-26' && '1' || '0' }} Tests/EndToEnd/run.sh "$PWD/dist/JARVIS.app" "$RUNNER_TEMP/e2e"
+      - name: If the app crashed, macOS's crash report
+        if: failure()
+        run: |
+          for f in $(ls -t "$HOME"/Library/Logs/DiagnosticReports/JARVIS* 2>/dev/null | head -2); do
+            echo "==== $f"; head -c 6000 "$f"; echo
+          done
       - name: Keep the photographs
         if: always()
         uses: actions/upload-artifact@v4
