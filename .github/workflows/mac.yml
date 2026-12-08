@@ -6,6 +6,11 @@ on:
   push:
     branches: [claude/eager-newton-yifemd]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish this build (only if every check passes)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,6 +42,12 @@ jobs:
         run: scripts/bundle.sh
       - name: Self-test inside the built app
         run: dist/JARVIS.app/Contents/MacOS/JARVIS --selftest "$RUNNER_TEMP/photos"
+      - name: Claude Code accepts how JARVIS starts it
+        timeout-minutes: 8
+        run: |
+          npm install -g @anthropic-ai/claude-code >/dev/null 2>&1
+          claude --version
+          dist/JARVIS.app/Contents/MacOS/JARVIS --check-brain
       - name: Photographs of the window in every moment of a conversation
         run: |
           for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
@@ -69,6 +80,20 @@ jobs:
             echo "==== $f"; head -c 8000 "$f"; echo
           done
           echo "---- JARVIS's log ----"; tail -40 "$HOME/Library/Logs/JARVIS/jarvis.log" 2>/dev/null || true
+      - name: Package the app
+        if: matrix.runner == 'macos-26'
+        run: |
+          ditto -c -k --keepParent dist/JARVIS.app JARVIS-macOS.zip
+          defaults read "$PWD/dist/JARVIS.app/Contents/Info.plist" CFBundleShortVersionString > version.txt
+      - name: Keep the app
+        if: matrix.runner == 'macos-26'
+        uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: |
+            JARVIS-macOS.zip
+            version.txt
+          if-no-files-found: error
       - name: Keep the photographs
         if: always()
         uses: actions/upload-artifact@v4
@@ -76,3 +101,28 @@ jobs:
           name: photos-${{ matrix.runner }}
           path: ${{ runner.temp }}/photos
           if-no-files-found: error
+
+  # Publishing happens only when asked (a commit marked [release], or a manual run with publish on),
+  # and only after every check on both Macs has passed.
+  publish:
+    needs: check
+    if: success() && (contains(github.event.head_commit.message, '[release]') || inputs.publish == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(cat version.txt)
+          cp scripts/install.sh install.sh
+          sha256sum JARVIS-macOS.zip install.sh > SHA256SUMS.txt
+          gh release create "jarvis-$V" JARVIS-macOS.zip install.sh SHA256SUMS.txt \
+            --title "JARVIS $V" --target "${{ github.sha }}" --latest \
+            --notes "JARVIS $V. Checked on GitHub's Apple-silicon Macs (macOS 26 and 27) before publishing. Install: curl -fsSL https://github.com/${{ github.repository }}/releases/latest/download/install.sh | bash"
+

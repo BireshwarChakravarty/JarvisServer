@@ -21,6 +21,8 @@ final class Ears {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var legacy = false
+    /// Which recogniser is current: messages from one that's been replaced are ignored.
+    private var generation = 0
 
     private var analyzer: SpeechAnalyzer?
     private var transcriber: SpeechTranscriber?
@@ -97,12 +99,14 @@ final class Ears {
         legacy = true
         started = Date()
         listening = true
+        generation += 1
+        let mine = generation
         task = r.recognitionTask(with: req) { @Sendable [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let ended = error != nil || result?.isFinal == true
-            if let error { Log.info("ears", "recogniser: \(error.localizedDescription)") }
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, mine == self.generation else { return }      // a replaced recogniser
+                if let error { Log.info("ears", "recogniser: \(error.localizedDescription)") }
                 if let text { self.onText?(text) }
                 if ended, self.listening, self.legacy {
                     // a recogniser that fails at once (no permission, no network) waits before retrying

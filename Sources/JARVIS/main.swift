@@ -10,6 +10,12 @@ if let i = args.firstIndex(of: "--selftest") {
     MainActor.assumeIsolated { SelfTest.run(into: folder) }
 }
 
+if args.contains("--check-brain") {
+    app.setActivationPolicy(.accessory)
+    Task { @MainActor in await BrainCheck.run() }
+    app.run()
+}
+
 let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
 app.setActivationPolicy(.regular)

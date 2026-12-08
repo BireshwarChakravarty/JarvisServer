@@ -55,8 +55,14 @@ async def session(ws):
             await ws.send(json.dumps({"serverContent": {"outputTranscription": {"text": "It is seventeen ten, sir."}, "generationComplete": True, "turnComplete": True}}))
             log("spoke")
 
+async def guarded(ws):
+    try:
+        await session(ws)
+    except websockets.ConnectionClosed:
+        log("JARVIS closed the connection")
+
 async def main():
-    async with websockets.serve(session, "127.0.0.1", 8765, max_size=None):
+    async with websockets.serve(guarded, "127.0.0.1", 8765, max_size=None):
         log("listening")
         await asyncio.Future()
 
