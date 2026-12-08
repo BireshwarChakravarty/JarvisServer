@@ -47,9 +47,13 @@ final class AudioEngine: @unchecked Sendable {
         if !microphone {
             // the build's check: speaker only; recorded speech stands in for the microphone
             Log.info("audio", "starting the speaker only (recorded speech instead of the microphone)")
-            engine.connect(player, to: engine.mainMixerNode, format: voiceFormat)
+            let mixer = engine.mainMixerNode
+            Log.info("audio", "output: \(Int(engine.outputNode.outputFormat(forBus: 0).sampleRate)) Hz")
+            engine.connect(player, to: mixer, format: voiceFormat)
             engine.prepare()
+            Log.info("audio", "prepared")
             try engine.start()
+            Log.info("audio", "running")
             running = true
             return
         }

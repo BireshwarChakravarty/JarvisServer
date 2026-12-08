@@ -14,6 +14,12 @@ LOG="$HOME/Library/Logs/JARVIS/jarvis.log"; mkdir -p "$(dirname "$LOG")"
 SLOG="$T/standin-gemini.log"; ARGS="$T/claude-args"
 limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 waitfor() { for _ in $(seq 1 "$2"); do grep -q "$1" "$LOG" 2>/dev/null && return 0; sleep 1; done; return 1; }
+# He didn't answer: show what every thread in the app is doing (the main thread first).
+diagnose() {
+  echo "---- he didn't answer: what the app is doing ----"
+  limit 30 sample JARVIS 2 -file "$T/sample.txt" >/dev/null 2>&1
+  awk '/^Call graph:/{p=1} p{print} /^Total number in stack/{exit}' "$T/sample.txt" | head -120
+}
 ok=1
 check() { if eval "$2"; then echo "[PASS] $1"; else echo "[FAIL] $1"; ok=0; fi; }
 
@@ -25,7 +31,7 @@ ls -la "$T/ask.wav" 2>/dev/null
 open --env JARVIS_ECHO_CANCELLATION=off --env JARVIS_LIVE_URL=ws://127.0.0.1:8765 --env JARVIS_CLAUDE="$HERE/standin_claude.sh" \
      --env STANDIN_ARGS="$ARGS" --env JARVIS_TEST_SPEECH="$T/ask.wav" "$APP"
 waitfor "listening for his name\|not listening\|couldn't start" 120
-waitfor "\[said\]" 60
+waitfor "\[said\]" 60 || diagnose
 sleep 2
 echo "---- JARVIS's log (online) ----"; cat "$LOG"
 echo "---- stand-in Gemini ----"; cat "$SLOG"
@@ -44,7 +50,7 @@ check "Claude Code ran on the plan, not an API key" 'test -s "$ARGS" && ! grep -
 : > "$LOG"
 open --env JARVIS_ECHO_CANCELLATION=off --env JARVIS_CLAUDE="$HERE/standin_claude.sh" --env STANDIN_ARGS="$ARGS" --env JARVIS_TEST_SPEECH="$T/ask.wav" "$APP"
 waitfor "listening for his name\|not listening\|couldn't start" 120
-waitfor "\[said\]" 60
+waitfor "\[said\]" 60 || diagnose
 sleep 3
 echo "---- JARVIS's log (offline) ----"; cat "$LOG"
 pkill -x JARVIS; kill "$SERVER" 2>/dev/null
