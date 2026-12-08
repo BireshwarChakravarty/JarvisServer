@@ -174,6 +174,15 @@ final class Conductor {
             try? await Task.sleep(for: .seconds(3))
             do { try audio.inject(URL(fileURLWithPath: path)); Log.info("test", "speech played into the microphone path") }
             catch { Log.info("test", "couldn't play the test speech: \(error.localizedDescription)") }
+            // Where the build machine can't permit speech recognition at all, the test's written
+            // transcript stands in for the ears (said plainly in the log); everything after the
+            // ears is still the real thing.
+            if SFSpeechRecognizer.authorizationStatus() != .authorized, !SpeechTranscriber.isAvailable,
+               let heard = ProcessInfo.processInfo.environment["JARVIS_TEST_HEARD"] {
+                try? await Task.sleep(for: .seconds(2.5))
+                Log.info("test", "speech recognition isn't permitted on this machine; using the test transcript")
+                input(.heardOnMac(heard))
+            }
         }
         if settings.muted { input(.mute(true)) }
         updateVoice()

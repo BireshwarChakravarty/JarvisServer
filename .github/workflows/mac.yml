@@ -53,8 +53,13 @@ jobs:
       - name: End to end - hears his name, talks, works
         timeout-minutes: 15
         run: |
+          # permit speech recognition for the app where this machine allows it (macOS 26 does)
+          for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+            sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('kTCCServiceSpeechRecognition', 'com.jarvis.mac', 0, 2, 3, 1, 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));" 2>&1 \
+              && echo "permitted speech recognition in $db" || echo "couldn't permit speech recognition in $db"
+          done
           python3 -m venv "$RUNNER_TEMP/e2e/py" && "$RUNNER_TEMP/e2e/py/bin/pip" -q install websockets
-          Tests/EndToEnd/run.sh "$PWD/dist/JARVIS.app" "$RUNNER_TEMP/e2e"
+          EARS_REQUIRED=${{ matrix.runner == 'macos-26' && '1' || '0' }} Tests/EndToEnd/run.sh "$PWD/dist/JARVIS.app" "$RUNNER_TEMP/e2e"
       - name: Keep the photographs
         if: always()
         uses: actions/upload-artifact@v4
