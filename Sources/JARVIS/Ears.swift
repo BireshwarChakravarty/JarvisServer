@@ -104,7 +104,11 @@ final class Ears {
             Task { @MainActor in
                 guard let self else { return }
                 if let text { self.onText?(text) }
-                if ended, self.listening, self.legacy { await self.refresh() }
+                if ended, self.listening, self.legacy {
+                    // a recogniser that fails at once (no permission, no network) waits before retrying
+                    if Date().timeIntervalSince(self.started) < 3 { try? await Task.sleep(for: .seconds(5)) }
+                    await self.refresh()
+                }
             }
         }
         Log.info("ears", "using Apple's on-device recogniser")
