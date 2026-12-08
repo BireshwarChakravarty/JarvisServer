@@ -12,7 +12,7 @@ struct RoomView: View {
 
     var body: some View {
         GeometryReader { g in
-            let size = min(g.size.height * 0.56, g.size.width * 0.44)
+            let size = min(g.size.height * 0.5, g.size.width * 0.44)
             ZStack {
                 Ambient(phase: conductor.phase).ignoresSafeArea()
                 VStack(spacing: 0) {
@@ -29,6 +29,8 @@ struct RoomView: View {
                         .padding(.top, 6)
                     Words(heard: conductor.heard, said: conductor.said)
                         .frame(maxWidth: 760)
+                        .fixedSize(horizontal: false, vertical: true)       // his words are never cropped
+                        .layoutPriority(1)
                         .padding(.top, 18)
                         .padding(.horizontal, 32)
                     Spacer(minLength: 16)
@@ -132,7 +134,7 @@ struct Words: View {
                     .font(.system(size: 26, weight: .light))
                     .foregroundStyle(Color(Design.text))
                     .lineSpacing(5)
-                    .lineLimit(3)
+                    .lineLimit(4)
                     .transition(.opacity)
             }
         }
@@ -143,14 +145,14 @@ struct Words: View {
     /// Long answers: the latest sentences, so the words on screen follow his voice.
     static func latest(_ s: String) -> String {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t.count > 220 else { return t }
+        guard t.count > 190 else { return t }
         var sentences: [String] = []
         t.enumerateSubstrings(in: t.startIndex..., options: .bySentences) { sub, _, _, _ in
             if let sub { sentences.append(sub.trimmingCharacters(in: .whitespaces)) }
         }
         var out: [String] = []
         for s in sentences.reversed() {
-            if (out.joined(separator: " ").count + s.count) > 220 && !out.isEmpty { break }
+            if (out.joined(separator: " ").count + s.count) > 190 && !out.isEmpty { break }
             out.insert(s, at: 0)
         }
         return out.joined(separator: " ")

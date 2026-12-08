@@ -79,26 +79,35 @@ final class Conductor {
     }
 
     /// Starts audio away from the main thread, with a time limit: with echo cancellation if this
-    /// Mac's devices allow it, and without if it fails or hangs. The app never freezes on audio.
+    /// Mac's devices allow it, and without if it fails or hangs. Each attempt builds its engine on
+    /// a background thread too, so even a wedged audio system can't freeze the window.
     private func startAudio() async -> String? {
-        for echo in [true, false] {
-            let engine = audio
-            let outcome = await Self.within(6) { try engine.start(echoCancellation: echo) }
+        // the build's virtual sound card can't do voice processing (it hangs); real Macs can
+        let tryEcho = ProcessInfo.processInfo.environment["JARVIS_ECHO_CANCELLATION"] != "off"
+        for echo in tryEcho ? [true, false] : [false] {
+            let box = EngineBox()
+            let outcome = await Self.within(6) {
+                let e = AudioEngine()
+                box.engine = e
+                try e.start(echoCancellation: echo)
+            }
             switch outcome {
             case .finished(nil):
-                echoCancelling = engine.echoCancelling
+                guard let e = box.engine else { continue }
+                audio = e
+                wire(e)
+                echoCancelling = e.echoCancelling
                 return nil
             case .finished(let error?):
                 Log.info("audio", "couldn't start\(echo ? " with echo cancellation" : ""): \(error.localizedDescription)")
             case .timedOut:
                 Log.info("audio", "didn't start within 6 seconds\(echo ? " with echo cancellation" : "")")
             }
-            // a fresh engine for the next attempt (a hung one is abandoned)
-            audio = AudioEngine()
-            wire(audio)
         }
         return "The microphone and speakers couldn't be started."
     }
+
+    final class EngineBox: @unchecked Sendable { var engine: AudioEngine? }
 
     enum Outcome: Sendable { case finished((any Error)?), timedOut }
 

@@ -5,6 +5,8 @@
 #    catch his name; a stand-in speaking Gemini Live's protocol hears the request and hands a job
 #    to a stand-in for Claude Code; the result comes back and he answers.
 # 2. Offline: no Gemini at all; he hears the whole request, works, and answers in the Mac's voice.
+# The build's virtual sound card can't do echo cancellation (it hangs), so it's off here; it's
+# checked on a real Mac by "Check this Mac".
 set -u
 APP="$1"; T="$2"; mkdir -p "$T"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -20,7 +22,7 @@ ls -la "$T/ask.wav" 2>/dev/null
 
 "$T/py/bin/python" "$HERE/standin_gemini.py" "$SLOG" & SERVER=$!
 : > "$LOG"
-open --env JARVIS_LIVE_URL=ws://127.0.0.1:8765 --env JARVIS_CLAUDE="$HERE/standin_claude.sh" \
+open --env JARVIS_ECHO_CANCELLATION=off --env JARVIS_LIVE_URL=ws://127.0.0.1:8765 --env JARVIS_CLAUDE="$HERE/standin_claude.sh" \
      --env STANDIN_ARGS="$ARGS" --env JARVIS_TEST_SPEECH="$T/ask.wav" "$APP"
 waitfor "listening for his name\|not listening\|couldn't start" 120
 waitfor "\[said\]" 60
@@ -40,7 +42,7 @@ check "he answered out loud" 'grep -q "\[said\] It is seventeen ten" "$LOG"'
 check "Claude Code ran on the plan, not an API key" 'test -s "$ARGS" && ! grep -q -- "--bare" "$ARGS"'
 
 : > "$LOG"
-open --env JARVIS_CLAUDE="$HERE/standin_claude.sh" --env STANDIN_ARGS="$ARGS" --env JARVIS_TEST_SPEECH="$T/ask.wav" "$APP"
+open --env JARVIS_ECHO_CANCELLATION=off --env JARVIS_CLAUDE="$HERE/standin_claude.sh" --env STANDIN_ARGS="$ARGS" --env JARVIS_TEST_SPEECH="$T/ask.wav" "$APP"
 waitfor "listening for his name\|not listening\|couldn't start" 120
 waitfor "\[said\]" 60
 sleep 3
