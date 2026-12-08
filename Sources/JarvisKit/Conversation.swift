@@ -23,6 +23,14 @@ public struct Job: Equatable, Sendable, Identifiable {
     /// The tool the brain is using right now ("Calendar", "Mail"…), for the screen.
     public var step: String?
     public var result = ""
+
+    public init(id: String, request: String, status: Status = .working, step: String? = nil, result: String = "") {
+        self.id = id
+        self.request = request
+        self.status = status
+        self.step = step
+        self.result = result
+    }
 }
 
 /// The whole conversation as one state machine: every input from the ears, the voice, the brain and
