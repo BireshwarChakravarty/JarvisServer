@@ -23,7 +23,6 @@ final class MacCheck {
     private(set) var prompt: String?
 
     private let conductor: Conductor
-    private let synth = AVSpeechSynthesizer()
 
     init(conductor: Conductor) {
         self.conductor = conductor
@@ -154,31 +153,7 @@ final class MacCheck {
 
     /// Says a line in Apple's voice, played through his own audio path (so echo cancellation applies).
     private func speakThroughHim(_ text: String) async {
-        let u = AVSpeechUtterance(string: text)
-        u.voice = AVSpeechSynthesisVoice(language: "en-GB")
-        let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(Live.outputRate), channels: 1, interleaved: false)!
-        // the synthesiser calls back on its own thread, one buffer at a time, then once with an empty one
-        final class Collected: @unchecked Sendable {
-            let lock = NSLock()
-            var pcm = Data()
-            var finished = false
-            var converter: AVAudioConverter?
-        }
-        let box = Collected()
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            synth.write(u) { buffer in
-                box.lock.lock(); defer { box.lock.unlock() }
-                guard let b = buffer as? AVAudioPCMBuffer, b.frameLength > 0 else {
-                    if !box.finished { box.finished = true; done.resume() }
-                    return
-                }
-                if box.converter == nil { box.converter = AVAudioConverter(from: b.format, to: target) }
-                if let c = box.converter, let out = Convert.buffer(b, with: c, to: target), let ch = out.floatChannelData?[0] {
-                    box.pcm.append(PCM.int16(Array(UnsafeBufferPointer(start: ch, count: Int(out.frameLength)))))
-                }
-            }
-        }
-        let pcm = box.lock.withLock { box.pcm }
+        let pcm = await LocalVoice().render(text)
         conductor.audio.play(pcm)
         let seconds = Double(pcm.count) / Double(Live.outputRate * 2)
         try? await Task.sleep(for: .seconds(seconds + 0.3))

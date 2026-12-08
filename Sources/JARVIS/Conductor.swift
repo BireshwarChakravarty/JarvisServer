@@ -2,6 +2,7 @@
 import AVFoundation
 import Foundation
 import JarvisKit
+import Network
 import Speech
 
 /// Runs the conversation: feeds every input from the ears, the voice, the brain and the clock into
@@ -32,6 +33,9 @@ final class Conductor {
     @ObservationIgnored private var refreshing = false
     @ObservationIgnored private let started = Date()
     @ObservationIgnored private var lastTick: Double = 0
+    @ObservationIgnored private let localVoice = LocalVoice()
+    @ObservationIgnored private let network = NWPathMonitor()
+    @ObservationIgnored private var online = true
     /// While the Mac check runs, what the ears hear goes to it instead of the conversation.
     @ObservationIgnored var earsHook: ((String) -> Void)?
     /// While the Mac check runs, the brain's events for its own job go to it.
@@ -54,6 +58,15 @@ final class Conductor {
         }
         ears.onProblem = { [weak self] why in self?.blocker = why }
         audio.onDrained = { [weak self] in self?.input(.playbackDrained) }
+        network.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor in
+                guard let self else { return }
+                self.online = path.status == .satisfied
+                Log.info("app", self.online ? "online" : "offline")
+                self.updateVoice()
+            }
+        }
+        network.start(queue: .main)
         audio.onMic = { [weak self] pcm, buffer in
             Task { @MainActor in self?.mic(pcm, buffer) }
         }
@@ -91,7 +104,7 @@ final class Conductor {
         await ears.start()
         Log.info("ears", ears.listening ? "listening for his name" : "not listening")
         if settings.muted { input(.mute(true)) }
-        if settings.geminiKey == nil { blocker = "Add your free Gemini key in Settings so he can talk." }
+        updateVoice()
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tickFrame() }
         }
@@ -123,8 +136,14 @@ final class Conductor {
         input(.mute(on))
     }
 
-    func keyChanged() {
-        blocker = settings.geminiKey == nil ? "Add your free Gemini key in Settings so he can talk." : nil
+    func keyChanged() { updateVoice() }
+
+    /// The Gemini voice needs a key and the internet; without them he answers in the Mac's own voice.
+    private func updateVoice() {
+        let hasKey = settings.geminiKey != nil
+        c.voiceAvailable = hasKey && online
+        if !hasKey { blocker = "Add your free Gemini key in Settings for his natural voice. Until then he uses the Mac's own." }
+        else if blocker?.hasPrefix("Add your free Gemini key") == true { blocker = nil }
     }
 
     // MARK: The loop
@@ -137,7 +156,9 @@ final class Conductor {
         Self.log(i)
         if c.phase != was { Log.info("state", "\(Look.word(c.phase))") }
         for e in effects { perform(e) }
-        if case .heardOnMac = i, c.inConversation, !before { refreshEars() }       // don't hear the same "Jarvis" twice
+        // online, the voice hears the request itself: start the ears afresh so the same "Jarvis"
+        // isn't heard twice. Offline, the ears must keep listening to hear the rest of the request.
+        if case .heardOnMac = i, c.inConversation, !before, c.voiceAvailable { refreshEars() }
         if before, !c.inConversation { refreshEars() }
         publish()
     }
@@ -170,9 +191,16 @@ final class Conductor {
         case .stopPlayback:
             audio.stopPlayback()
         case .startJob(let id, let request):
+            Log.info("brain", "\(id) asked: \(request)")
             brain.submit(id: id, request: request)
         case .cancelJob(let id):
             brain.cancel(id: id)
+        case .speakLocally(let line):
+            Log.info("said", line)
+            Task {
+                let pcm = await localVoice.render(line)
+                if pcm.isEmpty { input(.playbackDrained) } else { audio.play(pcm) }
+            }
         }
     }
 

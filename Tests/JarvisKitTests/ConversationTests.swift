@@ -162,3 +162,47 @@ import Testing
         #expect(c.phase == .problem("No internet"))
     }
 }
+
+/// Without the Gemini voice (no key, no internet) he still hears, works and answers.
+@Suite struct OfflineRules {
+    var c: Conversation = { var c = Conversation(); c.voiceAvailable = false; return c }()
+    var t: Double = 100
+
+    mutating func go(_ i: Conversation.Input, after dt: Double = 0.1) -> [Conversation.Effect] {
+        t += dt
+        return c.handle(i, now: t)
+    }
+
+    @Test mutating func hearsTheWholeRequestThenWorksThenAnswers() {
+        #expect(go(.heardOnMac("Jarvis what")) == [])            // no connection attempted
+        #expect(c.phase == .listening)
+        _ = go(.heardOnMac("Jarvis what time is it"))
+        #expect(go(.tick, after: 0.5) == [])                      // still settling
+        #expect(go(.tick, after: 1.0) == [.startJob(id: "local-1", request: "what time is it")])
+        #expect(c.phase == .thinking)
+        #expect(go(.brain(jobID: "local-1", .done(result: "It's 17:10, sir.", ok: true))) == [.speakLocally("It's 17:10, sir.")])
+        #expect(c.phase == .speaking)
+        #expect(c.said == "It's 17:10, sir.")
+        _ = go(.playbackDrained)
+        #expect(c.phase == .standby)
+        // and his name works again afterwards
+        _ = go(.heardOnMac("Jarvis open mail"))
+        #expect(c.phase == .listening)
+    }
+
+    @Test mutating func hisNameAloneGoesBackToStandby() {
+        _ = go(.heardOnMac("Jarvis"))
+        #expect(go(.tick, after: 7) == [])
+        #expect(c.phase == .standby)
+    }
+
+    @Test mutating func problemsAreSpokenNotHidden() {
+        _ = go(.typed("open mail"))
+        #expect(c.phase == .thinking)
+        #expect(go(.brainFailed(jobID: "local-1", reason: "Claude Code isn't installed on this Mac.")) == [.speakLocally("Claude Code isn't installed on this Mac.")])
+    }
+
+    @Test mutating func typingWorksOffline() {
+        #expect(go(.typed("what's the weather")) == [.startJob(id: "local-1", request: "what's the weather")])
+    }
+}

@@ -53,6 +53,8 @@ public struct Conversation: Sendable {
         case stopPlayback
         case startJob(id: String, request: String)
         case cancelJob(id: String)
+        /// Offline: say this in the Mac's own voice.
+        case speakLocally(String)
     }
 
     /// The one tool the voice has: hand real work to the brain.
@@ -77,6 +79,14 @@ public struct Conversation: Sendable {
 
     /// How long he waits for a follow-up after speaking, before going back to standby.
     public var followUpSeconds: Double = 8
+    /// Whether the Gemini voice can be used (a key, and the internet). Without it he still listens,
+    /// works and answers, in the Mac's own voice.
+    public var voiceAvailable = true
+    /// Offline: how long a request must stay unchanged before it counts as finished.
+    public var settleSeconds: Double = 1.3
+    private var offline = false
+    private var dictated = ""
+    private var dictatedAt: Double = 0
     private var connecting = false
     private var ready = false
     private var micOpen = false
@@ -100,7 +110,23 @@ public struct Conversation: Sendable {
         var fx: [Effect] = []
         switch input {
         case .heardOnMac(let text):
-            guard !muted, !inConversation, wake.find(in: text) != nil else { break }
+            if offline, phase == .listening {
+                // offline, the Mac's own recognition hears the whole request
+                let command = wake.find(in: text)?.command ?? text
+                if command != dictated { dictated = command; dictatedAt = now; heard = command }
+                break
+            }
+            guard !muted, !inConversation, let m = wake.find(in: text) else { break }
+            if !voiceAvailable {
+                offline = true
+                dictated = m.command
+                dictatedAt = now
+                heard = m.command
+                said = ""
+                phase = .listening
+                lastActivity = now
+                break
+            }
             // The voice hears the request itself: the microphone stream starts with the last few
             // seconds of audio, so "Jarvis, what's on today?" arrives whole, however the Mac's
             // recognition split it.
@@ -118,6 +144,11 @@ public struct Conversation: Sendable {
             heard = t
             said = ""
             phase = .thinking
+            if !voiceAvailable {
+                offline = true
+                fx += startOfflineJob(t)
+                break
+            }
             fx += open()
             fx += send(try? Live.text(t))
 
@@ -146,10 +177,18 @@ public struct Conversation: Sendable {
             guard let i = jobs.firstIndex(where: { $0.id == id }) else { break }
             jobs[i].status = .failed
             jobs[i].result = reason
+            if offline, id.hasPrefix("local-") {
+                said = reason
+                phase = .speaking
+                playing = true
+                fx.append(.speakLocally(reason))
+                break
+            }
             fx += respond(to: id, result: ["ok": false, "error": .string(reason)])
 
         case .playbackDrained:
             playing = false
+            if offline, phase == .speaking { offline = false; phase = muted ? .off : .standby; break }
             if turnDone, phase == .speaking { phase = .listening; lastActivity = now }
 
         case .mute(let on):
@@ -163,6 +202,16 @@ public struct Conversation: Sendable {
             }
 
         case .tick:
+            if offline, phase == .listening {
+                if !dictated.isEmpty, now - dictatedAt >= settleSeconds {
+                    phase = .thinking
+                    fx += startOfflineJob(dictated)
+                } else if dictated.isEmpty, now - dictatedAt > 6 {
+                    offline = false
+                    phase = .standby            // he heard his name and nothing after it
+                }
+                break
+            }
             // the conversation ends after a quiet spell, unless he's still talking or working
             guard phase == .listening, !playing, now - lastActivity > followUpSeconds else { break }
             if micOpen { micOpen = false; fx.append(.streamMic(false)); fx += send(try? Live.audioStreamEnd()) }
@@ -247,6 +296,13 @@ public struct Conversation: Sendable {
         case .done(let result, let ok):
             jobs[i].status = ok ? .done : .failed
             if !result.isEmpty { jobs[i].result = result }
+            if offline, id.hasPrefix("local-") {
+                let line = ok ? jobs[i].result : "I couldn't do that. \(jobs[i].result)"
+                said = line
+                phase = .speaking
+                playing = true
+                return [.speakLocally(line)]
+            }
             return respond(to: id, result: ok ? ["ok": true, "result": .string(jobs[i].result)]
                                               : ["ok": false, "error": .string(jobs[i].result)])
         case .retrying(let reason, _):
@@ -255,6 +311,14 @@ public struct Conversation: Sendable {
             break
         }
         return []
+    }
+
+    private mutating func startOfflineJob(_ request: String) -> [Effect] {
+        jobCounter += 1
+        let id = "local-\(jobCounter)"
+        heard = request
+        jobs.append(Job(id: id, request: request))
+        return [.startJob(id: id, request: request)]
     }
 
     /// A job's result goes back to the voice, to be said once he's free (or at once if you're waiting).

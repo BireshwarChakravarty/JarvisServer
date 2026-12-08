@@ -93,6 +93,21 @@ jobs:
           check "the result went back to the voice" 'grep -q "toolResponse call-1 .*It is 17:10" "$SLOG"'
           check "he answered out loud" 'grep -q "\[said\] It is seventeen ten" "$LOG"'
           check "Claude Code ran on the plan, not an API key" 'test -s "$STANDIN_ARGS" && ! grep -q -- "--bare" "$STANDIN_ARGS"'
+
+          # Offline: no Gemini at all. His ears hear the whole request, the brain works, and he
+          # answers in the Mac's own voice.
+          sleep 3; : > "$LOG"
+          open --env JARVIS_CLAUDE="$PWD/Tests/EndToEnd/standin_claude.sh" --env STANDIN_ARGS="$STANDIN_ARGS" dist/JARVIS.app
+          for i in $(seq 1 120); do grep -q "listening for his name\|not listening" "$LOG" && break; sleep 1; done
+          sleep 4
+          say -v Daniel "Jarvis, what time is it?"
+          for i in $(seq 1 60); do grep -q "\[said\]" "$LOG" && break; sleep 1; done
+          sleep 4
+          echo "---- JARVIS's log (offline) ----"; cat "$LOG"
+          osascript -e 'tell application id "com.jarvis.mac" to quit' || true
+          check "offline: he heard the whole request" 'grep -qi "\[brain\] local-1 asked: what time is it" "$LOG"'
+          check "offline: he answered in the Mac's voice" 'grep -q "\[said\] It is 17:10" "$LOG"'
+          check "offline: nothing tried to reach Gemini" '! grep -q "\[voice\] connecting" "$LOG"'
           [ $ok = 1 ]
       - name: Keep the photographs
         if: always()
