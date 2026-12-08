@@ -32,11 +32,13 @@ final class Ears {
     func start() async {
         guard !listening else { return }
         do {
+            Log.info("ears", "speech transcriber available: \(SpeechTranscriber.isAvailable)")
             guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else {
                 onProblem?("Speech recognition doesn't support \(locale.identifier) on this Mac."); return
             }
             let t = SpeechTranscriber(locale: supported, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
             if let req = try await AssetInventory.assetInstallationRequest(supporting: [t]) {
+                Log.info("ears", "downloading Apple's speech model for \(supported.identifier)")
                 try await req.downloadAndInstall()
             }
             let a = SpeechAnalyzer(modules: [t])

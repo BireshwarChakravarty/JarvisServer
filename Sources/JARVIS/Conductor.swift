@@ -56,7 +56,10 @@ final class Conductor {
             guard let self else { return }
             if let hook = self.earsHook { hook(text) } else { self.input(.heardOnMac(text)) }
         }
-        ears.onProblem = { [weak self] why in self?.blocker = why }
+        ears.onProblem = { [weak self] why in
+            Log.info("ears", why)
+            self?.blocker = why
+        }
         network.pathUpdateHandler = { [weak self] path in
             Task { @MainActor in
                 guard let self else { return }
