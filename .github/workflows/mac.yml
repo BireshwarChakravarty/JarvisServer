@@ -37,6 +37,15 @@ jobs:
         run: scripts/bundle.sh
       - name: Self-test inside the built app
         run: dist/JARVIS.app/Contents/MacOS/JARVIS --selftest "$RUNNER_TEMP/photos"
+      - name: Photographs of the window in every moment of a conversation
+        run: |
+          for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+            sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('kTCCServiceScreenCapture', 'com.jarvis.mac', 0, 2, 3, 1, 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));" || true
+          done
+          open -W dist/JARVIS.app --args --photos "$RUNNER_TEMP/photos"
+          n=$(ls "$RUNNER_TEMP/photos"/window-*.png 2>/dev/null | wc -l | tr -d ' ')
+          echo "$n window photographs"
+          [ "$n" = 6 ]
       # The whole app, as you'd use it: "Jarvis, what time is it?" is spoken through a virtual sound
       # card into the microphone; his on-device ears must catch his name; the voice (a stand-in that
       # speaks Gemini Live's protocol) hears the request and hands a job to the brain (a stand-in for
@@ -54,7 +63,7 @@ jobs:
           for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
             for svc in kTCCServiceMicrophone kTCCServiceSpeechRecognition; do
               sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('$svc', 'com.jarvis.mac', 0, 2, 3, 1, 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));" \
-                && echo "granted $svc in $db" || echo "could not grant $svc in $db"
+                2>&1 && echo "granted $svc in $db" || echo "could not grant $svc in $db"
             done
           done
           python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" -q install websockets

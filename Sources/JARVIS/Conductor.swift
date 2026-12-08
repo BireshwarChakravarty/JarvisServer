@@ -18,6 +18,8 @@ final class Conductor {
     /// Something the user needs to fix before he can work (no key, no microphone…).
     private(set) var blocker: String?
     private(set) var echoCancelling = false
+    /// The last six seconds of sound (yours while you talk, his while he speaks), for the voice ring.
+    private(set) var history: [Float] = Array(repeating: 0, count: 120)
 
     let settings: Settings
     @ObservationIgnored private var c = Conversation()
@@ -61,18 +63,27 @@ final class Conductor {
 
     /// Asks for the microphone, starts listening for his name, and starts the clock.
     func start() async {
-        Log.info("app", "starting; microphone permission: \(Self.describe(AVCaptureDevice.authorizationStatus(for: .audio)))")
-        guard await AVCaptureDevice.requestAccess(for: .audio) else {
-            Log.info("app", "microphone not allowed")
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        Log.info("app", "starting; microphone permission: \(Self.describe(mic))")
+        if mic == .denied || mic == .restricted {
             blocker = "JARVIS needs the microphone. Allow it in System Settings › Privacy & Security › Microphone."
             return
         }
-        let speech = await withCheckedContinuation { cont in SFSpeechRecognizer.requestAuthorization { cont.resume(returning: $0) } }
-        Log.info("app", "speech recognition permission: \(speech == .authorized ? "allowed" : "not allowed (\(speech.rawValue))")")
+        if mic == .notDetermined {
+            // Starting the microphone shows macOS's question; don't freeze waiting for the answer.
+            // When it's allowed, restart the audio so the microphone delivers sound.
+            AVCaptureDevice.requestAccess(for: .audio) { ok in
+                Task { @MainActor in self.micAnswered(ok) }
+            }
+        }
+        SFSpeechRecognizer.requestAuthorization { status in
+            Log.info("app", "speech recognition permission: \(status == .authorized ? "allowed" : "not allowed (\(status.rawValue))")")
+        }
         do {
             try audio.start()
             echoCancelling = audio.echoCancelling
         } catch {
+            Log.info("audio", "couldn't start: \(error.localizedDescription)")
             blocker = error.localizedDescription
             return
         }
@@ -84,6 +95,16 @@ final class Conductor {
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tickFrame() }
         }
+    }
+
+    private func micAnswered(_ ok: Bool) {
+        Log.info("app", "microphone \(ok ? "allowed" : "not allowed")")
+        guard ok else {
+            blocker = "JARVIS needs the microphone. Allow it in System Settings › Privacy & Security › Microphone."
+            return
+        }
+        audio.stop()
+        do { try audio.start(); echoCancelling = audio.echoCancelling } catch { blocker = error.localizedDescription }
     }
 
     func stop() {
@@ -167,6 +188,9 @@ final class Conductor {
     private func tickFrame() {
         micLevel = settings.muted ? 0 : audio.micLevel
         voiceLevel = audio.outLevel
+        let sound = phase == .speaking ? voiceLevel : (phase == .standby || phase == .off ? 0 : micLevel)
+        history.removeFirst()
+        history.append(sound)
         // the conversation's clock, about twice a second
         if now - lastTick >= 0.5 { lastTick = now; input(.tick) }
         if !c.inConversation, ears.due { refreshEars() }
@@ -222,6 +246,21 @@ final class Conductor {
         case .brainFailed(let id, let why): Log.info("brain", "\(id) failed: \(why)")
         case .playbackDrained, .tick: break
         case .mute(let on): Log.info("mic", on ? "off" : "on")
+        }
+    }
+
+    /// Shows a moment of a conversation without one happening (for photographs of the window).
+    func preview(_ phase: Phase, heard: String, said: String, jobs: [Job], level: Float) {
+        timer?.invalidate()
+        blocker = nil
+        self.phase = phase
+        self.heard = heard
+        self.said = said
+        self.jobs = jobs
+        micLevel = phase == .listening ? level : 0
+        voiceLevel = phase == .speaking ? level : 0
+        history = (0..<120).map { i in
+            phase == .listening || phase == .speaking ? level * Float(0.35 + 0.65 * abs(sin(Double(i) * 0.37) * cos(Double(i) * 0.11))) : 0
         }
     }
 

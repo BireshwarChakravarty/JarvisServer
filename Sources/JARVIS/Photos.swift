@@ -1,0 +1,73 @@
+#if os(macOS)
+import AppKit
+import JarvisKit
+import ScreenCaptureKit
+import UniformTypeIdentifiers
+
+/// `JARVIS --photos <folder>`: shows each moment of a conversation in the real window (sample
+/// words, real rendering) and photographs it, so every build can be looked at before it ships.
+@MainActor
+enum Photos {
+    struct Moment {
+        let name: String
+        let phase: Phase
+        let heard: String
+        let said: String
+        let jobs: [Job]
+        let level: Float
+    }
+
+    static let moments: [Moment] = {
+        let asked = "What's on my calendar this afternoon, and will it rain?"
+        let working = Job(id: "1", request: "Check this afternoon's calendar", status: .working, step: "mcp__jarvis__calendar")
+        var done = working; done.status = .done
+        let weather = Job(id: "2", request: "Rain forecast for this afternoon", status: .done)
+        return [
+            Moment(name: "standby", phase: .standby, heard: "", said: "", jobs: [], level: 0),
+            Moment(name: "listening", phase: .listening, heard: asked, said: "", jobs: [], level: 0.7),
+            Moment(name: "thinking", phase: .thinking, heard: asked, said: "", jobs: [working], level: 0),
+            Moment(name: "speaking", phase: .speaking, heard: asked,
+                   said: "Two meetings, sir: the design review at fourteen thirty, and a call with Priya at sixteen hundred. Light rain from about five, so take an umbrella.",
+                   jobs: [done, weather], level: 0.75),
+            Moment(name: "off", phase: .off, heard: "", said: "", jobs: [], level: 0),
+            Moment(name: "problem", phase: .problem("No internet connection."), heard: asked, said: "", jobs: [], level: 0),
+        ]
+    }()
+
+    static func take(window: NSWindow, conductor: Conductor, into folder: URL) async {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var failed = 0
+        for m in moments {
+            conductor.preview(m.phase, heard: m.heard, said: m.said, jobs: m.jobs, level: m.level)
+            try? await Task.sleep(for: .seconds(1.6))           // let colours and words settle
+            if let img = await capture(window) {
+                SelfTest.save(img, folder.appendingPathComponent("window-\(m.name).png"))
+                print("photographed \(m.name) (\(img.width)×\(img.height))")
+            } else {
+                failed += 1
+                print("FAIL could not photograph \(m.name)")
+            }
+        }
+        exit(failed == 0 ? 0 : 1)
+    }
+
+    static func capture(_ window: NSWindow) async -> CGImage? {
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let w = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
+                print("window not found among \(content.windows.count) windows"); return nil
+            }
+            let filter = SCContentFilter(desktopIndependentWindow: w)
+            let config = SCStreamConfiguration()
+            let scale = window.backingScaleFactor
+            config.width = Int(w.frame.width * scale)
+            config.height = Int(w.frame.height * scale)
+            config.showsCursor = false
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        } catch {
+            print("capture failed: \(error.localizedDescription)")
+            return nil
+        }
+    }
+}
+#endif

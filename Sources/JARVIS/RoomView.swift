@@ -18,6 +18,8 @@ struct RoomView: View {
                 VStack(spacing: 0) {
                     Spacer(minLength: 44)
                     ZStack {
+                        Instruments(phase: conductor.phase, history: conductor.history,
+                                    working: conductor.jobs.filter { $0.status == .working }.count, size: size)
                         if let renderer {
                             CoreView(renderer: renderer).frame(width: size, height: size)
                         }

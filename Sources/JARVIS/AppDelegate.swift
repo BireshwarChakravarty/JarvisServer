@@ -32,6 +32,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         w.makeKeyAndOrderFront(nil)
         window = w
         NSApp.activate()
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--photos") {
+            let folder = URL(fileURLWithPath: i + 1 < args.count ? args[i + 1] : NSTemporaryDirectory() + "jarvis-photos")
+            Task { await Photos.take(window: w, conductor: conductor, into: folder) }
+            return
+        }
         Task { await conductor.start() }
     }
 
