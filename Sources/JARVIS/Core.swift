@@ -2,14 +2,14 @@
 import AppKit
 import JarvisKit
 import Metal
-import MetalKit
+import QuartzCore
 import SwiftUI
 
 /// His light, drawn by the Mac's graphics chip: a glass sphere with living light inside. Its colour
-/// says who's talking or what he's doing; its energy follows the voices. Rendered natively in Metal,
-/// so it shows wherever the window does, and can be drawn off screen for checks.
-@MainActor
-final class CoreRenderer {
+/// says who's talking or what he's doing; its energy follows the voices. Rendered in Metal on its
+/// own thread, so waiting for the screen never holds up the window, the voice or the conversation.
+/// It can also be drawn off screen for checks.
+final class CoreRenderer: @unchecked Sendable {
     struct Look: Equatable {
         var color: SIMD3<Float>
         var accent: SIMD3<Float>
@@ -51,6 +51,8 @@ final class CoreRenderer {
     private var flow: Float = 0               // accumulated swirl, so speed changes never jump
     private var last = CACurrentMediaTime()
     private let start = CACurrentMediaTime()
+    /// Everything above is read by the render thread and written by the window: one lock guards it.
+    private let lock = NSLock()
 
     init?() {
         guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue() else { return nil }
@@ -75,8 +77,8 @@ final class CoreRenderer {
         }
     }
 
-    func set(phase: Phase) { target = .of(phase) }
-    func set(level: Float) { levelTarget = max(0, min(1, level)) }
+    func set(phase: Phase) { lock.withLock { target = .of(phase) } }
+    func set(level: Float) { lock.withLock { levelTarget = max(0, min(1, level)) } }
 
     /// Moves the look toward its target: colour over most of a second, sound almost at once.
     private func step() -> Float {
@@ -100,16 +102,23 @@ final class CoreRenderer {
                  energy: look.energy, swirl: look.swirl, phaseTime: flow)
     }
 
-    func draw(in view: MTKView) {
-        // Only draw what can be seen: asking for a frame while the window is hidden or covered
-        // blocks the main thread for up to a second, every frame.
-        guard let w = view.window, w.isVisible, w.occlusionState.contains(.visible) else { return }
-        let t = step()
-        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-              let buf = queue.makeCommandBuffer(), let enc = buf.makeRenderCommandEncoder(descriptor: pass) else { return }
-        var u = uniforms(view.drawableSize, time: t)
+    /// Draws the next frame into a Metal layer. Called on the light's own thread; waiting for the
+    /// next drawable only ever blocks that thread.
+    func render(to layer: CAMetalLayer) {
+        let u: Uniforms = lock.withLock {
+            let t = step()
+            return uniforms(layer.drawableSize, time: t)
+        }
+        guard let drawable = layer.nextDrawable(), let buf = queue.makeCommandBuffer() else { return }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = drawable.texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        pass.colorAttachments[0].storeAction = .store
+        guard let enc = buf.makeRenderCommandEncoder(descriptor: pass) else { return }
+        var uu = u
         enc.setRenderPipelineState(pipeline)
-        enc.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
+        enc.setFragmentBytes(&uu, length: MemoryLayout<Uniforms>.stride, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
         buf.present(drawable)
@@ -118,6 +127,7 @@ final class CoreRenderer {
 
     /// Draws one frame off screen (for checks and photographs): the light as it looks in `phase`.
     func image(_ phase: Phase, size: Int, level: Float = 0.5, time: Float = 3) -> CGImage? {
+        lock.lock(); defer { lock.unlock() }
         let saved = (look, target, self.level)
         defer { (look, target, self.level) = saved }
         look = .of(phase); target = look; self.level = level
@@ -231,25 +241,97 @@ final class CoreRenderer {
 struct CoreView: NSViewRepresentable {
     let renderer: CoreRenderer
 
-    func makeNSView(context: Context) -> MTKView {
-        let v = MTKView(frame: .zero, device: renderer.device)
-        v.colorPixelFormat = .bgra8Unorm
-        v.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        v.layer?.isOpaque = false
-        v.preferredFramesPerSecond = 60
-        v.delegate = context.coordinator
-        return v
+    func makeNSView(context: Context) -> CoreLayerView { CoreLayerView(renderer: renderer) }
+    func updateNSView(_ v: CoreLayerView, context: Context) {}
+}
+
+/// A view backed by a Metal layer, drawn ~60 times a second on the light's own thread while the
+/// window is visible, and not at all while it's hidden or covered.
+final class CoreLayerView: NSView {
+    private let renderer: CoreRenderer
+    private let renderQueue = DispatchQueue(label: "jarvis.light", qos: .userInteractive)
+    private var timer: DispatchSourceTimer?
+    private var observers: [NSObjectProtocol] = []
+    private let state = RenderState()
+
+    /// What the render thread needs from the window, behind its own lock.
+    final class RenderState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _visible = false
+        private var _size = CGSize.zero
+        var visible: Bool { get { lock.withLock { _visible } } set { lock.withLock { _visible = newValue } } }
+        var size: CGSize { get { lock.withLock { _size } } set { lock.withLock { _size = newValue } } }
     }
 
-    func updateNSView(_ v: MTKView, context: Context) {}
-
-    func makeCoordinator() -> Coordinator { Coordinator(renderer) }
-
-    final class Coordinator: NSObject, MTKViewDelegate {
-        let renderer: CoreRenderer
-        init(_ r: CoreRenderer) { renderer = r }
-        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
-        func draw(in view: MTKView) { MainActor.assumeIsolated { renderer.draw(in: view) } }
+    init(renderer: CoreRenderer) {
+        self.renderer = renderer
+        super.init(frame: .zero)
+        wantsLayer = true
     }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func makeBackingLayer() -> CALayer {
+        let l = CAMetalLayer()
+        l.device = renderer.device
+        l.pixelFormat = .bgra8Unorm
+        l.isOpaque = false
+        l.framebufferOnly = true
+        l.maximumDrawableCount = 3
+        return l
+    }
+
+    private var metal: CAMetalLayer? { layer as? CAMetalLayer }
+
+    override func layout() {
+        super.layout()
+        let scale = window?.backingScaleFactor ?? 2
+        state.size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        guard let w = window else { stop(); return }
+        metal?.contentsScale = w.backingScaleFactor
+        let update: (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.updateVisibility() } }
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
+                     NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeKeyNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: w, queue: .main, using: update))
+        }
+        updateVisibility()
+        startLoop()
+    }
+
+    private func updateVisibility() {
+        guard let w = window else { state.visible = false; return }
+        state.visible = w.isVisible && !w.isMiniaturized && w.occlusionState.contains(.visible)
+    }
+
+    private func startLoop() {
+        guard timer == nil, let layer = metal else { return }
+        let t = DispatchSource.makeTimerSource(queue: renderQueue)
+        t.schedule(deadline: .now(), repeating: .milliseconds(16), leeway: .milliseconds(2))
+        // the layer belongs to this view, but from here on only the render thread draws into it
+        final class Target: @unchecked Sendable { let layer: CAMetalLayer; init(_ l: CAMetalLayer) { layer = l } }
+        let target = Target(layer)
+        let renderer = self.renderer, state = self.state
+        t.setEventHandler {
+            guard state.visible else { return }
+            let size = state.size
+            guard size.width > 0, size.height > 0 else { return }
+            if target.layer.drawableSize != size { target.layer.drawableSize = size }
+            renderer.render(to: target.layer)
+        }
+        t.resume()
+        timer = t
+    }
+
+    private func stop() {
+        timer?.cancel()
+        timer = nil
+    }
+
 }
 #endif

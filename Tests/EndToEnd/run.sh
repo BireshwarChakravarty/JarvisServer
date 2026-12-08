@@ -39,7 +39,7 @@ echo "---- Claude Code was started with ----"; cat "$ARGS" 2>/dev/null || echo "
 pkill -x JARVIS; sleep 2
 check "his ears started" 'grep -q "listening for his name" "$LOG"'
 if [ "${EARS_REQUIRED:-0}" = 1 ]; then
-  check "his ears heard his name in the recording" '! grep -q "using the test transcript" "$LOG"'
+  check "his ears heard his name in the recording" 'grep -q "\[voice\] connecting" "$LOG" && ! grep -q "using the test transcript" "$LOG"'
 else
   echo "[INFO] his ears hearing the recording is checked on macOS 26; this machine can't permit speech recognition"
 fi
