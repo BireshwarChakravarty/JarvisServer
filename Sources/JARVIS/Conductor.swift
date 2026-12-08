@@ -104,6 +104,12 @@ final class Conductor {
             case .timedOut:
                 Log.info("audio", "didn't start within 6 seconds\(echo ? " with echo cancellation" : "")")
             }
+            if !microphone, let e = box.engine {
+                // speaker only, for the build's check: keep this engine for the recorded speech
+                audio = e
+                wire(e)
+                return "The speaker couldn't be started."
+            }
         }
         return "The microphone and speakers couldn't be started."
     }
@@ -155,7 +161,8 @@ final class Conductor {
         }
         if let problem = await startAudio() {
             blocker = problem
-            return
+            // the build's check feeds recorded speech straight to the ears, speaker or not
+            if !Self.testSpeech { return }
         }
         Log.info("audio", "engine started, echo cancellation \(audio.echoCancelling ? "on" : "off")")
         await ears.start()

@@ -5,8 +5,8 @@
 #    catch his name; a stand-in speaking Gemini Live's protocol hears the request and hands a job
 #    to a stand-in for Claude Code; the result comes back and he answers.
 # 2. Offline: no Gemini at all; he hears the whole request, works, and answers in the Mac's voice.
-# The build's virtual sound card can't do echo cancellation (it hangs), so it's off here; it's
-# checked on a real Mac by "Check this Mac".
+# GitHub's Macs have no microphone: recorded speech goes through the microphone's path instead, and
+# the real microphone, speaker and echo cancellation are checked on a real Mac by "Check this Mac".
 set -u
 APP="$1"; T="$2"; mkdir -p "$T"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -18,7 +18,7 @@ waitfor() { for _ in $(seq 1 "$2"); do grep -q "$1" "$LOG" 2>/dev/null && return
 diagnose() {
   echo "---- he didn't answer: what the app is doing ----"
   limit 30 sample JARVIS 2 -file "$T/sample.txt" >/dev/null 2>&1
-  awk '/^Call graph:/{p=1} p{print} /^Total number in stack/{exit}' "$T/sample.txt" | head -120
+  [ -f "$T/sample.txt" ] && awk '/^Call graph:/{p=1} p{print} /^Total number in stack/{exit}' "$T/sample.txt" 2>/dev/null | head -120
 }
 ok=1
 check() { if eval "$2"; then echo "[PASS] $1"; else echo "[FAIL] $1"; ok=0; fi; }

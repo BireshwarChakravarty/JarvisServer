@@ -101,6 +101,9 @@ final class CoreRenderer {
     }
 
     func draw(in view: MTKView) {
+        // Only draw what can be seen: asking for a frame while the window is hidden or covered
+        // blocks the main thread for up to a second, every frame.
+        guard let w = view.window, w.isVisible, w.occlusionState.contains(.visible) else { return }
         let t = step()
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let buf = queue.makeCommandBuffer(), let enc = buf.makeRenderCommandEncoder(descriptor: pass) else { return }

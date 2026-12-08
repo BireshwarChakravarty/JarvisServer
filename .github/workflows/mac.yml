@@ -53,18 +53,6 @@ jobs:
       - name: End to end - hears his name, talks, works
         timeout-minutes: 15
         run: |
-          brew install --cask blackhole-2ch >/dev/null
-          brew install switchaudio-osx >/dev/null
-          sudo killall coreaudiod || true
-          sleep 6
-          SwitchAudioSource -t input -s "BlackHole 2ch" || true
-          SwitchAudioSource -t output -s "BlackHole 2ch" || true
-          for svc in kTCCServiceMicrophone kTCCServiceSpeechRecognition; do
-            for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
-              sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('$svc', 'com.jarvis.mac', 0, 2, 3, 1, 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));" 2>&1 \
-                && echo "granted $svc in $db" || echo "could not grant $svc in $db"
-            done
-          done
           python3 -m venv "$RUNNER_TEMP/e2e/py" && "$RUNNER_TEMP/e2e/py/bin/pip" -q install websockets
           Tests/EndToEnd/run.sh "$PWD/dist/JARVIS.app" "$RUNNER_TEMP/e2e"
       - name: Keep the photographs
