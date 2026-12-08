@@ -147,6 +147,11 @@ final class Conductor {
         Log.info("audio", "engine started, echo cancellation \(audio.echoCancelling ? "on" : "off")")
         await ears.start()
         Log.info("ears", ears.listening ? "listening for his name" : "not listening")
+        if let path = ProcessInfo.processInfo.environment["JARVIS_TEST_SPEECH"] {
+            try? await Task.sleep(for: .seconds(3))
+            do { try audio.inject(URL(fileURLWithPath: path)); Log.info("test", "speech played into the microphone path") }
+            catch { Log.info("test", "couldn't play the test speech: \(error.localizedDescription)") }
+        }
         if settings.muted { input(.mute(true)) }
         updateVoice()
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in

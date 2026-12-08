@@ -88,8 +88,13 @@ final class AudioEngine: @unchecked Sendable {
     // MARK: Microphone
 
     private func capture(_ buffer: AVAudioPCMBuffer) {
-        guard let converter, let out = Convert.buffer(buffer, with: converter, to: micFormat),
-              let ch = out.floatChannelData?[0] else { return }
+        guard !injecting, let converter, let out = Convert.buffer(buffer, with: converter, to: micFormat) else { return }
+        deliver(out)
+    }
+
+    /// Microphone audio at 16 kHz mono: kept, measured, and handed on in 100 ms chunks.
+    private func deliver(_ out: AVAudioPCMBuffer) {
+        guard let ch = out.floatChannelData?[0] else { return }
         let samples = Array(UnsafeBufferPointer(start: ch, count: Int(out.frameLength)))
         let pcm = PCM.int16(samples)
         let level = PCM.meter(PCM.rms(samples))
@@ -105,6 +110,34 @@ final class AudioEngine: @unchecked Sendable {
             }
         }
         for c in chunks { onMic?(Data(c), out) }
+    }
+
+    /// For the build's end-to-end check: plays a recording into the microphone path, at real-time
+    /// pace, exactly as if it had been spoken into the microphone.
+    private var injecting = false
+
+    func inject(_ url: URL) throws {
+        let file = try AVAudioFile(forReading: url)
+        guard let conv = AVAudioConverter(from: file.processingFormat, to: micFormat),
+              let all = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else { return }
+        try file.read(into: all)
+        guard let pcm = Convert.buffer(all, with: conv, to: micFormat), let ch = pcm.floatChannelData?[0] else { return }
+        let samples = Array(UnsafeBufferPointer(start: ch, count: Int(pcm.frameLength))) + [Float](repeating: 0, count: 16_000 * 2)
+        injecting = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var i = 0
+            while i < samples.count, let self {
+                let n = min(1_600, samples.count - i)
+                if let b = AVAudioPCMBuffer(pcmFormat: self.micFormat, frameCapacity: AVAudioFrameCount(n)) {
+                    b.frameLength = AVAudioFrameCount(n)
+                    samples.withUnsafeBufferPointer { b.floatChannelData![0].update(from: $0.baseAddress! + i, count: n) }
+                    self.deliver(b)
+                }
+                i += n
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+            self?.injecting = false
+        }
     }
 
     /// The last `seconds` of microphone audio.

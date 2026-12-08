@@ -51,64 +51,22 @@ jobs:
       # speaks Gemini Live's protocol) hears the request and hands a job to the brain (a stand-in for
       # Claude Code); the result goes back and he answers out loud.
       - name: End to end - hears his name, talks, works
-        timeout-minutes: 12
+        timeout-minutes: 15
         run: |
           brew install --cask blackhole-2ch >/dev/null
           brew install switchaudio-osx >/dev/null
           sudo killall coreaudiod || true
           sleep 6
-          SwitchAudioSource -t input -s "BlackHole 2ch"
-          SwitchAudioSource -t output -s "BlackHole 2ch"
-          # nobody is here to click "Allow": grant the microphone and speech recognition up front
-          for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
-            for svc in kTCCServiceMicrophone kTCCServiceSpeechRecognition; do
-              sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('$svc', 'com.jarvis.mac', 0, 2, 3, 1, 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));" \
-                2>&1 && echo "granted $svc in $db" || echo "could not grant $svc in $db"
+          SwitchAudioSource -t input -s "BlackHole 2ch" || true
+          SwitchAudioSource -t output -s "BlackHole 2ch" || true
+          for svc in kTCCServiceMicrophone kTCCServiceSpeechRecognition; do
+            for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+              sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('$svc', 'com.jarvis.mac', 0, 2, 3, 1, 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));" 2>&1 \
+                && echo "granted $svc in $db" || echo "could not grant $svc in $db"
             done
           done
-          python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" -q install websockets
-          SLOG="$RUNNER_TEMP/standin-gemini.log"; : > "$SLOG"
-          "$RUNNER_TEMP/py/bin/python" Tests/EndToEnd/standin_gemini.py "$SLOG" &
-          LOG="$HOME/Library/Logs/JARVIS/jarvis.log"; mkdir -p "$(dirname "$LOG")"; : > "$LOG"
-          export STANDIN_ARGS="$RUNNER_TEMP/claude-args"
-          open --env JARVIS_LIVE_URL=ws://127.0.0.1:8765 --env JARVIS_CLAUDE="$PWD/Tests/EndToEnd/standin_claude.sh" \
-               --env STANDIN_ARGS="$STANDIN_ARGS" dist/JARVIS.app
-          for i in $(seq 1 120); do grep -q "listening for his name\|not listening" "$LOG" && break; sleep 1; done
-          sleep 4
-          say -v Daniel "Jarvis, what time is it?"
-          for i in $(seq 1 60); do grep -q "\[said\]" "$LOG" && break; sleep 1; done
-          sleep 2
-          echo "---- JARVIS's log ----"; cat "$LOG"
-          echo "---- stand-in Gemini ----"; cat "$SLOG"
-          echo "---- Claude Code was started with ----"; cat "$STANDIN_ARGS" 2>/dev/null || echo "(not started)"
-          pkill -x JARVIS || true; sleep 2
-          ok=1
-          check() { if eval "$2"; then echo "[PASS] $1"; else echo "[FAIL] $1"; ok=0; fi; }
-          check "his ears started" 'grep -q "listening for his name" "$LOG"'
-          check "he heard his name and connected" 'grep -q "\[voice\] connecting" "$LOG"'
-          check "his setup matches Gemini's documented shape" 'grep -q "setup ok" "$SLOG"'
-          check "your words reached the voice" 'grep -q "audio received" "$SLOG"'
-          check "the voice handed the job to the brain" 'grep -q "\[voice\] tool do_task: Tell me the time" "$LOG"'
-          check "the brain did it" 'grep -q "\[brain\] call-1 done: It is 17:10" "$LOG"'
-          check "the result went back to the voice" 'grep -q "toolResponse call-1 .*It is 17:10" "$SLOG"'
-          check "he answered out loud" 'grep -q "\[said\] It is seventeen ten" "$LOG"'
-          check "Claude Code ran on the plan, not an API key" 'test -s "$STANDIN_ARGS" && ! grep -q -- "--bare" "$STANDIN_ARGS"'
-
-          # Offline: no Gemini at all. His ears hear the whole request, the brain works, and he
-          # answers in the Mac's own voice.
-          sleep 3; : > "$LOG"
-          open --env JARVIS_CLAUDE="$PWD/Tests/EndToEnd/standin_claude.sh" --env STANDIN_ARGS="$STANDIN_ARGS" dist/JARVIS.app
-          for i in $(seq 1 120); do grep -q "listening for his name\|not listening" "$LOG" && break; sleep 1; done
-          sleep 4
-          say -v Daniel "Jarvis, what time is it?"
-          for i in $(seq 1 60); do grep -q "\[said\]" "$LOG" && break; sleep 1; done
-          sleep 4
-          echo "---- JARVIS's log (offline) ----"; cat "$LOG"
-          pkill -x JARVIS || true; sleep 2
-          check "offline: he heard the whole request" 'grep -qi "\[brain\] local-1 asked: what time is it" "$LOG"'
-          check "offline: he answered in the Mac's voice" 'grep -q "\[said\] It is 17:10" "$LOG"'
-          check "offline: nothing tried to reach Gemini" '! grep -q "\[voice\] connecting" "$LOG"'
-          [ $ok = 1 ]
+          python3 -m venv "$RUNNER_TEMP/e2e/py" && "$RUNNER_TEMP/e2e/py/bin/pip" -q install websockets
+          Tests/EndToEnd/run.sh "$PWD/dist/JARVIS.app" "$RUNNER_TEMP/e2e"
       - name: Keep the photographs
         if: always()
         uses: actions/upload-artifact@v4

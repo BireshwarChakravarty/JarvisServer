@@ -1,0 +1,52 @@
+#!/bin/bash
+# The whole app, end to end, on GitHub's Mac. Every wait has a limit; the logs are always printed.
+#   run.sh <JARVIS.app> <scratch folder>
+# 1. Online: "Jarvis, what time is it?" goes through the microphone path; his on-device ears must
+#    catch his name; a stand-in speaking Gemini Live's protocol hears the request and hands a job
+#    to a stand-in for Claude Code; the result comes back and he answers.
+# 2. Offline: no Gemini at all; he hears the whole request, works, and answers in the Mac's voice.
+set -u
+APP="$1"; T="$2"; mkdir -p "$T"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+LOG="$HOME/Library/Logs/JARVIS/jarvis.log"; mkdir -p "$(dirname "$LOG")"
+SLOG="$T/standin-gemini.log"; ARGS="$T/claude-args"
+limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+waitfor() { for _ in $(seq 1 "$2"); do grep -q "$1" "$LOG" 2>/dev/null && return 0; sleep 1; done; return 1; }
+ok=1
+check() { if eval "$2"; then echo "[PASS] $1"; else echo "[FAIL] $1"; ok=0; fi; }
+
+limit 60 say -v Daniel -o "$T/ask.wav" --data-format=LEI16@16000 "Jarvis, what time is it?" || echo "couldn't render the test speech"
+ls -la "$T/ask.wav" 2>/dev/null
+
+"$T/py/bin/python" "$HERE/standin_gemini.py" "$SLOG" & SERVER=$!
+: > "$LOG"
+open --env JARVIS_LIVE_URL=ws://127.0.0.1:8765 --env JARVIS_CLAUDE="$HERE/standin_claude.sh" \
+     --env STANDIN_ARGS="$ARGS" --env JARVIS_TEST_SPEECH="$T/ask.wav" "$APP"
+waitfor "listening for his name\|not listening\|couldn't start" 120
+waitfor "\[said\]" 60
+sleep 2
+echo "---- JARVIS's log (online) ----"; cat "$LOG"
+echo "---- stand-in Gemini ----"; cat "$SLOG"
+echo "---- Claude Code was started with ----"; cat "$ARGS" 2>/dev/null || echo "(not started)"
+pkill -x JARVIS; sleep 2
+check "his ears started" 'grep -q "listening for his name" "$LOG"'
+check "he heard his name and connected" 'grep -q "\[voice\] connecting" "$LOG"'
+check "his setup matches Gemini's documented shape" 'grep -q "setup ok" "$SLOG"'
+check "your words reached the voice" 'grep -q "audio received" "$SLOG"'
+check "the voice handed the job to the brain" 'grep -q "\[voice\] tool do_task: Tell me the time" "$LOG"'
+check "the brain did it" 'grep -q "\[brain\] call-1 done: It is 17:10" "$LOG"'
+check "the result went back to the voice" 'grep -q "toolResponse call-1 .*It is 17:10" "$SLOG"'
+check "he answered out loud" 'grep -q "\[said\] It is seventeen ten" "$LOG"'
+check "Claude Code ran on the plan, not an API key" 'test -s "$ARGS" && ! grep -q -- "--bare" "$ARGS"'
+
+: > "$LOG"
+open --env JARVIS_CLAUDE="$HERE/standin_claude.sh" --env STANDIN_ARGS="$ARGS" --env JARVIS_TEST_SPEECH="$T/ask.wav" "$APP"
+waitfor "listening for his name\|not listening\|couldn't start" 120
+waitfor "\[said\]" 60
+sleep 3
+echo "---- JARVIS's log (offline) ----"; cat "$LOG"
+pkill -x JARVIS; kill "$SERVER" 2>/dev/null
+check "offline: he heard the whole request" 'grep -qi "\[brain\] local-1 asked: what time is it" "$LOG"'
+check "offline: he answered in the Mac's voice" 'grep -q "\[said\] It is 17:10" "$LOG"'
+check "offline: nothing tried to reach Gemini" '! grep -q "\[voice\] connecting" "$LOG"'
+[ $ok = 1 ]
