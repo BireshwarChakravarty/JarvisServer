@@ -32,7 +32,7 @@ final class LocalVoice {
         }
         let box = Collected()
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            synth.write(u) { buffer in
+            synth.write(u) { @Sendable buffer in
                 box.lock.lock(); defer { box.lock.unlock() }
                 guard let b = buffer as? AVAudioPCMBuffer, b.frameLength > 0 else {
                     if !box.finished { box.finished = true; done.resume() }

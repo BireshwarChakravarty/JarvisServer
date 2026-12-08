@@ -97,7 +97,7 @@ final class Ears {
         legacy = true
         started = Date()
         listening = true
-        task = r.recognitionTask(with: req) { [weak self] result, error in
+        task = r.recognitionTask(with: req) { @Sendable [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let ended = error != nil || result?.isFinal == true
             if let error { Log.info("ears", "recogniser: \(error.localizedDescription)") }

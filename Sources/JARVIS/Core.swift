@@ -319,7 +319,7 @@ final class CoreLayerView: NSView {
         final class Target: @unchecked Sendable { let layer: CAMetalLayer; init(_ l: CAMetalLayer) { layer = l } }
         let target = Target(layer)
         let renderer = self.renderer, state = self.state
-        t.setEventHandler {
+        t.setEventHandler { @Sendable in
             guard state.visible else { return }
             let size = state.size
             guard size.width > 0, size.height > 0 else { return }

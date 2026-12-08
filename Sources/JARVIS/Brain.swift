@@ -91,11 +91,11 @@ final class Brain {
         p.standardInput = input
         p.standardOutput = output
         p.standardError = FileHandle.nullDevice
-        output.fileHandleForReading.readabilityHandler = { [weak self] h in
+        output.fileHandleForReading.readabilityHandler = { @Sendable [weak self] h in
             let d = h.availableData
             Task { @MainActor in self?.read(d) }
         }
-        p.terminationHandler = { [weak self] proc in
+        p.terminationHandler = { @Sendable [weak self] proc in
             let status = proc.terminationStatus
             Task { @MainActor in self?.ended(status) }
         }

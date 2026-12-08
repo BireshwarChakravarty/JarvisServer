@@ -60,7 +60,7 @@ final class Conductor {
             Log.info("ears", why)
             self?.blocker = why
         }
-        network.pathUpdateHandler = { [weak self] path in
+        network.pathUpdateHandler = { @Sendable [weak self] path in
             Task { @MainActor in
                 guard let self else { return }
                 self.online = path.status == .satisfied
@@ -155,11 +155,11 @@ final class Conductor {
         if mic == .notDetermined {
             // Starting the microphone shows macOS's question; don't freeze waiting for the answer.
             // When it's allowed, restart the audio so the microphone delivers sound.
-            AVCaptureDevice.requestAccess(for: .audio) { ok in
+            AVCaptureDevice.requestAccess(for: .audio) { @Sendable ok in
                 Task { @MainActor in self.micAnswered(ok) }
             }
         }
-        SFSpeechRecognizer.requestAuthorization { status in
+        SFSpeechRecognizer.requestAuthorization { @Sendable status in
             Log.info("app", "speech recognition permission: \(status == .authorized ? "allowed" : "not allowed (\(status.rawValue))")")
         }
         if let problem = await startAudio() {
