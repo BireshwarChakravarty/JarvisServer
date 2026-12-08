@@ -6,14 +6,21 @@ import Speech
 /// Listens on the Mac, with Apple's on-device speech recognition, for his name. Nothing leaves the
 /// Mac here: this only decides when a conversation starts.
 ///
-/// Recognition runs continuously, so the analyser is restarted every few minutes to keep its
-/// memory and transcript short.
+/// It uses Apple's on-device transcriber where the Mac has it, and Apple's older recogniser (locked
+/// to on-device) where it doesn't. Recognition runs continuously, so it's restarted regularly to
+/// keep its memory and transcript short.
 @MainActor
 final class Ears {
     /// Text recognised so far in the current stretch of speech (partial results included).
     var onText: ((String) -> Void)?
     var onProblem: ((String) -> Void)?
     private(set) var listening = false
+
+    // Apple's older recogniser, on-device only, for Macs without the new transcriber
+    private var recognizer: SFSpeechRecognizer?
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    private var legacy = false
 
     private var analyzer: SpeechAnalyzer?
     private var transcriber: SpeechTranscriber?
@@ -31,10 +38,13 @@ final class Ears {
     /// Prepares recognition for this Mac's language (downloading Apple's model once, if needed).
     func start() async {
         guard !listening else { return }
+        if !SpeechTranscriber.isAvailable {
+            startLegacy()
+            return
+        }
         do {
-            Log.info("ears", "speech transcriber available: \(SpeechTranscriber.isAvailable)")
             guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else {
-                onProblem?("Speech recognition doesn't support \(locale.identifier) on this Mac."); return
+                startLegacy(); return
             }
             let t = SpeechTranscriber(locale: supported, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
             if let req = try await AssetInventory.assetInstallationRequest(supporting: [t]) {
@@ -62,13 +72,51 @@ final class Ears {
                 }
             }
         } catch {
-            onProblem?("Speech recognition couldn't start: \(error.localizedDescription)")
+            Log.info("ears", "Apple's transcriber couldn't start (\(error.localizedDescription)); using the older recogniser")
+            startLegacy()
         }
+    }
+
+    /// The older recogniser, kept on the Mac (`requiresOnDeviceRecognition`).
+    private func startLegacy() {
+        let r = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+        guard let r, r.supportsOnDeviceRecognition else {
+            onProblem?("This Mac can't recognise speech on-device, so he can't hear his name. Typing still works.")
+            return
+        }
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.shouldReportPartialResults = true
+        req.requiresOnDeviceRecognition = true
+        req.taskHint = .dictation
+        recognizer = r
+        request = req
+        legacy = true
+        started = Date()
+        listening = true
+        task = r.recognitionTask(with: req) { [weak self] result, error in
+            let text = result?.bestTranscription.formattedString
+            let ended = error != nil || result?.isFinal == true
+            Task { @MainActor in
+                guard let self else { return }
+                if let text { self.onText?(text) }
+                if ended, self.listening, self.legacy { await self.refresh() }
+            }
+        }
+        Log.info("ears", "using Apple's on-device recogniser")
     }
 
     func stop() async {
         guard listening else { return }
         listening = false
+        if legacy {
+            legacy = false
+            request?.endAudio()
+            task?.cancel()
+            task = nil
+            request = nil
+            recognizer = nil
+            return
+        }
         input?.finish()
         input = nil
         try? await analyzer?.finalizeAndFinishThroughEndOfInput()
@@ -84,11 +132,14 @@ final class Ears {
         await start()
     }
 
-    var due: Bool { listening && Date().timeIntervalSince(started) > 240 }
+    /// The older recogniser stops itself after about a minute; the new one is refreshed every few.
+    var due: Bool { listening && Date().timeIntervalSince(started) > (legacy ? 50 : 240) }
 
     /// Microphone audio (16 kHz mono float), converted to what the analyser wants.
     func feed(_ buffer: AVAudioPCMBuffer) {
-        guard listening, let input, let format else { return }
+        guard listening else { return }
+        if legacy { request?.append(buffer); return }
+        guard let input, let format else { return }
         if buffer.format == format { input.yield(AnalyzerInput(buffer: buffer)); return }
         if converter == nil { converter = AVAudioConverter(from: buffer.format, to: format) }
         guard let converter, let out = Convert.buffer(buffer, with: converter, to: format) else { return }
