@@ -42,8 +42,17 @@ final class AudioEngine: @unchecked Sendable {
 
     /// Starts the engine, with or without Apple's voice processing (echo cancellation). Blocking:
     /// call it off the main thread, with a time limit (some audio devices make it hang).
-    func start(echoCancellation: Bool) throws {
+    func start(echoCancellation: Bool, microphone: Bool = true) throws {
         guard !running else { return }
+        if !microphone {
+            // the build's check: speaker only; recorded speech stands in for the microphone
+            Log.info("audio", "starting the speaker only (recorded speech instead of the microphone)")
+            engine.connect(player, to: engine.mainMixerNode, format: voiceFormat)
+            engine.prepare()
+            try engine.start()
+            running = true
+            return
+        }
         Log.info("audio", "starting\(echoCancellation ? " with echo cancellation" : " without echo cancellation")")
         if echoCancellation {
             try engine.inputNode.setVoiceProcessingEnabled(true)       // must be set while stopped

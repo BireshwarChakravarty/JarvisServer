@@ -84,12 +84,13 @@ final class Conductor {
     private func startAudio() async -> String? {
         // the build's virtual sound card can't do voice processing (it hangs); real Macs can
         let tryEcho = ProcessInfo.processInfo.environment["JARVIS_ECHO_CANCELLATION"] != "off"
+        let microphone = !Self.testSpeech
         for echo in tryEcho ? [true, false] : [false] {
             let box = EngineBox()
             let outcome = await Self.within(6) {
                 let e = AudioEngine()
                 box.engine = e
-                try e.start(echoCancellation: echo)
+                try e.start(echoCancellation: echo, microphone: microphone)
             }
             switch outcome {
             case .finished(nil):
@@ -108,6 +109,9 @@ final class Conductor {
     }
 
     final class EngineBox: @unchecked Sendable { var engine: AudioEngine? }
+
+    /// The build's end-to-end check supplies recorded speech instead of a microphone.
+    static var testSpeech: Bool { ProcessInfo.processInfo.environment["JARVIS_TEST_SPEECH"] != nil }
 
     enum Outcome: Sendable { case finished((any Error)?), timedOut }
 
@@ -133,8 +137,8 @@ final class Conductor {
 
     /// Asks for the microphone, starts listening for his name, and starts the clock.
     func start() async {
-        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
-        Log.info("app", "starting; microphone permission: \(Self.describe(mic))")
+        let mic = Self.testSpeech ? .authorized : AVCaptureDevice.authorizationStatus(for: .audio)
+        Log.info("app", "starting; microphone permission: \(Self.testSpeech ? "not needed (recorded speech)" : Self.describe(mic))")
         if mic == .denied || mic == .restricted {
             blocker = "JARVIS needs the microphone. Allow it in System Settings › Privacy & Security › Microphone."
             return
