@@ -62,7 +62,9 @@ final class Conductor {
             blocker = error.localizedDescription
             return
         }
+        Log.info("audio", "engine started, echo cancellation \(audio.echoCancelling ? "on" : "off")")
         await ears.start()
+        Log.info("ears", ears.listening ? "listening for his name" : "not listening")
         if settings.muted { input(.mute(true)) }
         if settings.geminiKey == nil { blocker = "Add your free Gemini key in Settings so he can talk." }
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
@@ -95,7 +97,11 @@ final class Conductor {
     private func input(_ i: Conversation.Input) {
         if case .heardOnMac = i, c.phase == .standby || c.phase == .off { woke = true }
         let before = c.inConversation
-        for e in c.handle(i, now: now) { perform(e) }
+        let was = c.phase
+        let effects = c.handle(i, now: now)
+        Self.log(i)
+        if c.phase != was { Log.info("state", "\(Look.word(c.phase))") }
+        for e in effects { perform(e) }
         if case .heardOnMac = i, c.inConversation, !before { refreshEars() }       // don't hear the same "Jarvis" twice
         if before, !c.inConversation { refreshEars() }
         publish()
@@ -104,6 +110,7 @@ final class Conductor {
     private func perform(_ e: Conversation.Effect) {
         switch e {
         case .connectLive(let resume):
+            Log.info("voice", resume == nil ? "connecting" : "resuming")
             guard let key = settings.geminiKey else {
                 input(.liveClosed(reason: "Add your free Gemini key in Settings so he can talk."))
                 return
@@ -152,11 +159,45 @@ final class Conductor {
     }
 
     private func refreshEars() {
+        Log.info("ears", "refresh")
         guard !refreshing else { return }
         refreshing = true
         Task {
             await ears.refresh()
             refreshing = false
+        }
+    }
+
+    /// The log: what was heard and done, never audio or keys.
+    static func log(_ i: Conversation.Input) {
+        switch i {
+        case .heardOnMac: break
+        case .typed(let t): Log.info("typed", t)
+        case .live(let e):
+            switch e {
+            case .ready: Log.info("voice", "ready")
+            case .heard(let t): Log.info("heard", t)
+            case .said(let t): Log.info("said", t)
+            case .interrupted: Log.info("voice", "interrupted")
+            case .turnComplete: Log.info("voice", "turn complete")
+            case .toolCall(let call): Log.info("voice", "tool \(call.name): \(call.args["request"]?.string ?? "")")
+            case .toolCancelled(let ids): Log.info("voice", "cancelled \(ids.joined(separator: ","))")
+            case .goAway(let s): Log.info("voice", "going away in \(s.map { String($0) } ?? "?") s")
+            case .resumable: Log.info("voice", "resumable")
+            default: break
+            }
+        case .liveClosed(let why): Log.info("voice", "closed\(why.map { ": \($0)" } ?? "")")
+        case .brain(let id, let e):
+            switch e {
+            case .started(_, let model): Log.info("brain", "\(id) started (\(model ?? "default model"))")
+            case .tool(let n): Log.info("brain", "\(id) using \(n)")
+            case .done(let r, let ok): Log.info("brain", "\(id) \(ok ? "done" : "failed"): \(r)")
+            case .retrying(let why, let n): Log.info("brain", "\(id) retrying (\(why), attempt \(n))")
+            case .text: break
+            }
+        case .brainFailed(let id, let why): Log.info("brain", "\(id) failed: \(why)")
+        case .playbackDrained, .tick: break
+        case .mute(let on): Log.info("mic", on ? "off" : "on")
         }
     }
 

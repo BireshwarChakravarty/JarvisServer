@@ -1,5 +1,5 @@
 #if os(macOS)
-import AVFoundation
+@preconcurrency import AVFoundation
 import JarvisKit
 
 /// The microphone and the speaker, through one engine so Apple's voice processing can remove his
@@ -86,19 +86,8 @@ final class AudioEngine: @unchecked Sendable {
     // MARK: Microphone
 
     private func capture(_ buffer: AVAudioPCMBuffer) {
-        guard let converter else { return }
-        let ratio = micFormat.sampleRate / buffer.format.sampleRate
-        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
-        guard let out = AVAudioPCMBuffer(pcmFormat: micFormat, frameCapacity: capacity) else { return }
-        var fed = false
-        var err: NSError?
-        converter.convert(to: out, error: &err) { _, status in
-            if fed { status.pointee = .noDataNow; return nil }
-            fed = true
-            status.pointee = .haveData
-            return buffer
-        }
-        guard err == nil, out.frameLength > 0, let ch = out.floatChannelData?[0] else { return }
+        guard let converter, let out = Convert.buffer(buffer, with: converter, to: micFormat),
+              let ch = out.floatChannelData?[0] else { return }
         let samples = Array(UnsafeBufferPointer(start: ch, count: Int(out.frameLength)))
         let pcm = PCM.int16(samples)
         let level = PCM.meter(PCM.rms(samples))

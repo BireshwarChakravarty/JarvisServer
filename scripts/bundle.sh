@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION="$(cat VERSION).$(git rev-list --count HEAD 2>/dev/null || echo 0)"
-swift build -c release --product JARVIS
+swift build -c release --product JARVIS -Xswiftc -warnings-as-errors
 BIN="$(swift build -c release --show-bin-path)/JARVIS"
 APP=dist/JARVIS.app
 rm -rf "$APP"

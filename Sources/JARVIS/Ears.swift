@@ -1,5 +1,5 @@
 #if os(macOS)
-import AVFoundation
+@preconcurrency import AVFoundation
 import Foundation
 import Speech
 
@@ -89,16 +89,8 @@ final class Ears {
         guard listening, let input, let format else { return }
         if buffer.format == format { input.yield(AnalyzerInput(buffer: buffer)); return }
         if converter == nil { converter = AVAudioConverter(from: buffer.format, to: format) }
-        guard let converter else { return }
-        let cap = AVAudioFrameCount(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate) + 32
-        guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: cap) else { return }
-        var fed = false
-        var err: NSError?
-        converter.convert(to: out, error: &err) { _, status in
-            if fed { status.pointee = .noDataNow; return nil }
-            fed = true; status.pointee = .haveData; return buffer
-        }
-        if err == nil, out.frameLength > 0 { input.yield(AnalyzerInput(buffer: out)) }
+        guard let converter, let out = Convert.buffer(buffer, with: converter, to: format) else { return }
+        input.yield(AnalyzerInput(buffer: out))
     }
 }
 #endif

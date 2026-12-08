@@ -17,7 +17,9 @@ final class LiveClient: NSObject, URLSessionWebSocketDelegate {
     /// Opens a connection and sends the setup; `.ready` arrives when Gemini accepts it.
     func connect(key: String, setup: Live.Setup) {
         disconnect()
-        guard let url = Live.url(key: key) else { onClosed?("The Gemini address is invalid."); return }
+        // the build's end-to-end check points this at a stand-in server
+        let override = ProcessInfo.processInfo.environment["JARVIS_LIVE_URL"].flatMap(URL.init(string:))
+        guard let url = override ?? Live.url(key: key) else { onClosed?("The Gemini address is invalid."); return }
         closing = false
         let s = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
         let t = s.webSocketTask(with: url)

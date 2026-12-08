@@ -32,6 +32,7 @@ final class Settings {
     var geminiKey: String? {
         get {
             if let env = ProcessInfo.processInfo.environment["GEMINI_API_KEY"], !env.isEmpty { return env }
+            if ProcessInfo.processInfo.environment["JARVIS_LIVE_URL"] != nil { return "stand-in" }
             let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
                                     kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
             var out: AnyObject?
