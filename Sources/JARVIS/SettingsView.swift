@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var settings: Settings
     var conductor: Conductor
+    var check: MacCheck
     @State private var key = ""
     @State private var keySaved = false
 
@@ -36,8 +37,7 @@ struct SettingsView: View {
                 TextField("Your city", text: $settings.city)
             }
             Section("This Mac") {
-                LabeledContent("Echo cancellation", value: conductor.echoCancelling ? "On" : "Off")
-                LabeledContent("Claude Code", value: Brain.claudePath() == nil ? "Not installed" : "Installed")
+                MacCheckView(check: check)
             }
         }
         .formStyle(.grouped)

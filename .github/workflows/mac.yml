@@ -50,6 +50,13 @@ jobs:
           sleep 6
           SwitchAudioSource -t input -s "BlackHole 2ch"
           SwitchAudioSource -t output -s "BlackHole 2ch"
+          # nobody is here to click "Allow": grant the microphone and speech recognition up front
+          for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+            for svc in kTCCServiceMicrophone kTCCServiceSpeechRecognition; do
+              sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('$svc', 'com.jarvis.mac', 0, 2, 3, 1, 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));" \
+                && echo "granted $svc in $db" || echo "could not grant $svc in $db"
+            done
+          done
           python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" -q install websockets
           SLOG="$RUNNER_TEMP/standin-gemini.log"; : > "$SLOG"
           "$RUNNER_TEMP/py/bin/python" Tests/EndToEnd/standin_gemini.py "$SLOG" &
@@ -76,7 +83,7 @@ jobs:
           check "the brain did it" 'grep -q "\[brain\] call-1 done: It is 17:10" "$LOG"'
           check "the result went back to the voice" 'grep -q "toolResponse call-1 .*It is 17:10" "$SLOG"'
           check "he answered out loud" 'grep -q "\[said\] It is seventeen ten" "$LOG"'
-          check "Claude Code ran on the plan, not an API key" '! grep -q -- "--bare" "$STANDIN_ARGS"'
+          check "Claude Code ran on the plan, not an API key" 'test -s "$STANDIN_ARGS" && ! grep -q -- "--bare" "$STANDIN_ARGS"'
           [ $ok = 1 ]
       - name: Keep the photographs
         if: always()

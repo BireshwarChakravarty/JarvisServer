@@ -21,24 +21,35 @@ final class Conductor {
 
     let settings: Settings
     @ObservationIgnored private var c = Conversation()
-    @ObservationIgnored private let audio = AudioEngine()
-    @ObservationIgnored private let ears = Ears()
+    @ObservationIgnored let audio = AudioEngine()
+    @ObservationIgnored let ears = Ears()
     @ObservationIgnored private let live = LiveClient()
-    @ObservationIgnored private var brain: Brain!
+    @ObservationIgnored var brain: Brain!
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var woke = false
     @ObservationIgnored private var refreshing = false
     @ObservationIgnored private let started = Date()
     @ObservationIgnored private var lastTick: Double = 0
+    /// While the Mac check runs, what the ears hear goes to it instead of the conversation.
+    @ObservationIgnored var earsHook: ((String) -> Void)?
+    /// While the Mac check runs, the brain's events for its own job go to it.
+    @ObservationIgnored var brainHook: ((String, ClaudeStream.Event) -> Bool)?
 
     init(settings: Settings) {
         self.settings = settings
         brain = Brain { [weak settings] in settings?.character ?? Character() }
-        brain.onEvent = { [weak self] id, e in self?.input(.brain(jobID: id, e)) }
+        brain.onEvent = { [weak self] id, e in
+            guard let self else { return }
+            if let hook = self.brainHook, hook(id, e) { return }
+            self.input(.brain(jobID: id, e))
+        }
         brain.onFailed = { [weak self] id, why in self?.input(.brainFailed(jobID: id, reason: why)) }
         live.onEvent = { [weak self] e in self?.input(.live(e)) }
         live.onClosed = { [weak self] why in self?.input(.liveClosed(reason: why)) }
-        ears.onText = { [weak self] text in self?.input(.heardOnMac(text)) }
+        ears.onText = { [weak self] text in
+            guard let self else { return }
+            if let hook = self.earsHook { hook(text) } else { self.input(.heardOnMac(text)) }
+        }
         ears.onProblem = { [weak self] why in self?.blocker = why }
         audio.onDrained = { [weak self] in self?.input(.playbackDrained) }
         audio.onMic = { [weak self] pcm, buffer in
@@ -50,11 +61,14 @@ final class Conductor {
 
     /// Asks for the microphone, starts listening for his name, and starts the clock.
     func start() async {
+        Log.info("app", "starting; microphone permission: \(Self.describe(AVCaptureDevice.authorizationStatus(for: .audio)))")
         guard await AVCaptureDevice.requestAccess(for: .audio) else {
+            Log.info("app", "microphone not allowed")
             blocker = "JARVIS needs the microphone. Allow it in System Settings › Privacy & Security › Microphone."
             return
         }
-        _ = await withCheckedContinuation { cont in SFSpeechRecognizer.requestAuthorization { cont.resume(returning: $0) } }
+        let speech = await withCheckedContinuation { cont in SFSpeechRecognizer.requestAuthorization { cont.resume(returning: $0) } }
+        Log.info("app", "speech recognition permission: \(speech == .authorized ? "allowed" : "not allowed (\(speech.rawValue))")")
         do {
             try audio.start()
             echoCancelling = audio.echoCancelling
@@ -165,6 +179,16 @@ final class Conductor {
         Task {
             await ears.refresh()
             refreshing = false
+        }
+    }
+
+    static func describe(_ s: AVAuthorizationStatus) -> String {
+        switch s {
+        case .authorized: return "allowed"
+        case .denied: return "denied"
+        case .restricted: return "restricted"
+        case .notDetermined: return "not asked yet"
+        @unknown default: return "unknown"
         }
     }
 

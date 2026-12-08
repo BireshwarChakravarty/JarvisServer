@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let renderer = CoreRenderer()
     private let settings = Settings()
     private lazy var conductor = Conductor(settings: settings)
+    private lazy var check = MacCheck(conductor: conductor)
 
     func applicationDidFinishLaunching(_ n: Notification) {
         mainMenu()
@@ -49,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func showSettings() {
         if settingsWindow == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: settings, conductor: conductor)))
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: settings, conductor: conductor, check: check)))
             w.title = "JARVIS Settings"
             w.styleMask = [.titled, .closable]
             w.appearance = NSAppearance(named: .darkAqua)
