@@ -40,19 +40,21 @@ final class AudioEngine: @unchecked Sendable {
         engine.attach(player)
     }
 
-    /// Starts the engine, with echo cancellation if this Mac's audio devices allow it.
-    func start() throws {
+    /// Starts the engine, with or without Apple's voice processing (echo cancellation). Blocking:
+    /// call it off the main thread, with a time limit (some audio devices make it hang).
+    func start(echoCancellation: Bool) throws {
         guard !running else { return }
-        do {
-            try engine.inputNode.setVoiceProcessingEnabled(true)   // must be set while stopped
+        Log.info("audio", "starting\(echoCancellation ? " with echo cancellation" : " without echo cancellation")")
+        if echoCancellation {
+            try engine.inputNode.setVoiceProcessingEnabled(true)       // must be set while stopped
             echoCancelling = engine.inputNode.isVoiceProcessingEnabled
-        } catch {
+        } else {
             echoCancelling = false
-            NSLog("JARVIS: echo cancellation unavailable: \(error.localizedDescription)")
         }
         engine.connect(player, to: engine.mainMixerNode, format: voiceFormat)
         let input = engine.inputNode
         let inFormat = input.outputFormat(forBus: 0)
+        Log.info("audio", "input \(Int(inFormat.sampleRate)) Hz × \(inFormat.channelCount)")
         guard inFormat.sampleRate > 0, inFormat.channelCount > 0 else { throw Problem.noMicrophone }
         converter = AVAudioConverter(from: inFormat, to: micFormat)
         input.installTap(onBus: 0, bufferSize: 1024, format: inFormat) { [weak self] buffer, _ in

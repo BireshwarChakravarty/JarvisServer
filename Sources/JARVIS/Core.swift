@@ -175,7 +175,8 @@ final class CoreRenderer {
     fragment float4 coreFragment(VOut in [[stage_in]], constant U& u [[buffer(0)]]) {
         float m = min(u.size.x, u.size.y);
         float2 p = in.p * u.size / m;                       // square units, centred
-        float R = 0.54 * (1.0 + 0.03 * u.level + 0.01 * sin(u.time * 1.3));
+        // the sphere fills 36% of the view's half-width, leaving room for its glow to fade out
+        float R = 0.36 * (1.0 + 0.03 * u.level + 0.01 * sin(u.time * 1.3));
         float r = length(p);
         float px = 2.0 / m;                                 // one pixel, for antialiasing
         float3 col = u.color.rgb, acc = u.accent.rgb;
@@ -211,11 +212,11 @@ final class CoreRenderer {
         float cover = smoothstep(R + px, R - px, r);                  // antialiased edge
 
         // the light it throws into the room, starting right at the glass with no seam
-        float d = max(0.0, r - R);
+        float d = max(0.0, r - R) * (0.54 / 0.36);                  // the glow's falloff, in sphere terms
         float halo = exp(-d * (9.0 - 3.0 * u.energy - 2.5 * u.level)) * (0.22 + 0.22 * u.energy + 0.3 * u.level);
         float ringR = R * (1.13 + 0.05 * u.level);
         float ring = exp(-pow((r - ringR) / (px * 1.6 + 0.004), 2.0)) * (0.18 + 0.4 * u.level) * u.energy;
-        float3 glow = col * (halo + ring);
+        float3 glow = col * (halo + ring) * smoothstep(1.0, 0.78, r);  // gone before the view's edge
         float3 outc = inside * cover + glow * (1.0 - cover);
         float outa = cover + (1.0 - cover) * clamp(max(max(glow.r, glow.g), glow.b), 0.0, 1.0);
         return float4(min(outc, float3(1.0)), outa);

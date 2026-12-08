@@ -6,7 +6,7 @@ import SwiftUI
 /// - the voice ring: 160 fine marks, the last few seconds of sound going round, gold when it's
 ///   your voice and ice when it's his;
 /// - the work ring: an arc that sweeps while the brain is working, one segment per job;
-/// - the outer scale: twelve hour marks, with a needle at the current time.
+/// - the outer scale: twelve fine marks that give the light its frame.
 struct Instruments: View {
     let phase: Phase
     /// The last few seconds of sound, oldest first (0…1).
@@ -22,7 +22,7 @@ struct Instruments: View {
                 let t = ctx.date.timeIntervalSinceReferenceDate
                 voiceRing(g, c, R)
                 workRing(g, c, R, t)
-                scale(g, c, R, ctx.date)
+                scale(g, c, R)
             }
         }
         .frame(width: size * 1.5, height: size * 1.5)
@@ -75,7 +75,7 @@ struct Instruments: View {
         }
     }
 
-    private func scale(_ g: GraphicsContext, _ c: CGPoint, _ R: CGFloat, _ now: Date) {
+    private func scale(_ g: GraphicsContext, _ c: CGPoint, _ R: CGFloat) {
         let r = R * 1.62
         var ticks = Path()
         for h in 0..<12 {
@@ -85,14 +85,6 @@ struct Instruments: View {
             ticks.addLine(to: CGPoint(x: c.x + CGFloat(cos(a)) * (r + l), y: c.y + CGFloat(sin(a)) * (r + l)))
         }
         g.stroke(ticks, with: .color(Color(Design.dim).opacity(0.45)), lineWidth: 1)
-        // the time, on a 12-hour face: a short bright needle on the scale
-        let cal = Calendar.current
-        let h = Double(cal.component(.hour, from: now) % 12) + Double(cal.component(.minute, from: now)) / 60
-        let a = -Double.pi / 2 + h / 12 * 2 * .pi
-        var needle = Path()
-        needle.move(to: CGPoint(x: c.x + CGFloat(cos(a)) * (r - 5), y: c.y + CGFloat(sin(a)) * (r - 5)))
-        needle.addLine(to: CGPoint(x: c.x + CGFloat(cos(a)) * (r + 10), y: c.y + CGFloat(sin(a)) * (r + 10)))
-        g.stroke(needle, with: .color(Color(Design.text)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
     }
 }
 #endif

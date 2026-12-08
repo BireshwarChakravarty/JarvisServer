@@ -24,7 +24,7 @@ final class Conductor {
 
     let settings: Settings
     @ObservationIgnored private var c = Conversation()
-    @ObservationIgnored let audio = AudioEngine()
+    @ObservationIgnored var audio = AudioEngine()
     @ObservationIgnored let ears = Ears()
     @ObservationIgnored private let live = LiveClient()
     @ObservationIgnored var brain: Brain!
@@ -57,7 +57,6 @@ final class Conductor {
             if let hook = self.earsHook { hook(text) } else { self.input(.heardOnMac(text)) }
         }
         ears.onProblem = { [weak self] why in self?.blocker = why }
-        audio.onDrained = { [weak self] in self?.input(.playbackDrained) }
         network.pathUpdateHandler = { [weak self] path in
             Task { @MainActor in
                 guard let self else { return }
@@ -67,12 +66,61 @@ final class Conductor {
             }
         }
         network.start(queue: .main)
-        audio.onMic = { [weak self] pcm, buffer in
+        wire(audio)
+    }
+
+    var now: Double { Date().timeIntervalSince(started) }
+
+    private func wire(_ a: AudioEngine) {
+        a.onDrained = { [weak self] in self?.input(.playbackDrained) }
+        a.onMic = { [weak self] pcm, buffer in
             Task { @MainActor in self?.mic(pcm, buffer) }
         }
     }
 
-    var now: Double { Date().timeIntervalSince(started) }
+    /// Starts audio away from the main thread, with a time limit: with echo cancellation if this
+    /// Mac's devices allow it, and without if it fails or hangs. The app never freezes on audio.
+    private func startAudio() async -> String? {
+        for echo in [true, false] {
+            let engine = audio
+            let outcome = await Self.within(6) { try engine.start(echoCancellation: echo) }
+            switch outcome {
+            case .finished(nil):
+                echoCancelling = engine.echoCancelling
+                return nil
+            case .finished(let error?):
+                Log.info("audio", "couldn't start\(echo ? " with echo cancellation" : ""): \(error.localizedDescription)")
+            case .timedOut:
+                Log.info("audio", "didn't start within 6 seconds\(echo ? " with echo cancellation" : "")")
+            }
+            // a fresh engine for the next attempt (a hung one is abandoned)
+            audio = AudioEngine()
+            wire(audio)
+        }
+        return "The microphone and speakers couldn't be started."
+    }
+
+    enum Outcome: Sendable { case finished((any Error)?), timedOut }
+
+    /// Runs blocking work on another thread; gives up waiting after `seconds`.
+    nonisolated static func within(_ seconds: Double, _ work: @escaping @Sendable () throws -> Void) async -> Outcome {
+        final class Once: @unchecked Sendable {
+            private let lock = NSLock()
+            private var done = false
+            func claim() -> Bool { lock.withLock { if done { return false }; done = true; return true } }
+        }
+        let once = Once()
+        return await withCheckedContinuation { (c: CheckedContinuation<Outcome, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var failure: (any Error)?
+                do { try work() } catch { failure = error }
+                if once.claim() { c.resume(returning: .finished(failure)) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+                if once.claim() { c.resume(returning: .timedOut) }
+            }
+        }
+    }
 
     /// Asks for the microphone, starts listening for his name, and starts the clock.
     func start() async {
@@ -92,12 +140,8 @@ final class Conductor {
         SFSpeechRecognizer.requestAuthorization { status in
             Log.info("app", "speech recognition permission: \(status == .authorized ? "allowed" : "not allowed (\(status.rawValue))")")
         }
-        do {
-            try audio.start()
-            echoCancelling = audio.echoCancelling
-        } catch {
-            Log.info("audio", "couldn't start: \(error.localizedDescription)")
-            blocker = error.localizedDescription
+        if let problem = await startAudio() {
+            blocker = problem
             return
         }
         Log.info("audio", "engine started, echo cancellation \(audio.echoCancelling ? "on" : "off")")
@@ -117,7 +161,7 @@ final class Conductor {
             return
         }
         audio.stop()
-        do { try audio.start(); echoCancelling = audio.echoCancelling } catch { blocker = error.localizedDescription }
+        Task { if let problem = await startAudio() { blocker = problem } }
     }
 
     func stop() {
@@ -287,8 +331,12 @@ final class Conductor {
         self.jobs = jobs
         micLevel = phase == .listening ? level : 0
         voiceLevel = phase == .speaking ? level : 0
-        history = (0..<120).map { i in
-            phase == .listening || phase == .speaking ? level * Float(0.35 + 0.65 * abs(sin(Double(i) * 0.37) * cos(Double(i) * 0.11))) : 0
+        let sounding = phase == .listening || phase == .speaking
+        history = (0..<120).map { (i: Int) -> Float in
+            guard sounding else { return 0 }
+            let x = Double(i)
+            let shape: Double = abs(sin(x * 0.37) * cos(x * 0.11))
+            return level * Float(0.35 + 0.65 * shape)
         }
     }
 

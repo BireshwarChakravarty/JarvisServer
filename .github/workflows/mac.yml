@@ -81,7 +81,7 @@ jobs:
           echo "---- JARVIS's log ----"; cat "$LOG"
           echo "---- stand-in Gemini ----"; cat "$SLOG"
           echo "---- Claude Code was started with ----"; cat "$STANDIN_ARGS" 2>/dev/null || echo "(not started)"
-          osascript -e 'tell application id "com.jarvis.mac" to quit' || true
+          pkill -x JARVIS || true; sleep 2
           ok=1
           check() { if eval "$2"; then echo "[PASS] $1"; else echo "[FAIL] $1"; ok=0; fi; }
           check "his ears started" 'grep -q "listening for his name" "$LOG"'
@@ -104,7 +104,7 @@ jobs:
           for i in $(seq 1 60); do grep -q "\[said\]" "$LOG" && break; sleep 1; done
           sleep 4
           echo "---- JARVIS's log (offline) ----"; cat "$LOG"
-          osascript -e 'tell application id "com.jarvis.mac" to quit' || true
+          pkill -x JARVIS || true; sleep 2
           check "offline: he heard the whole request" 'grep -qi "\[brain\] local-1 asked: what time is it" "$LOG"'
           check "offline: he answered in the Mac's voice" 'grep -q "\[said\] It is 17:10" "$LOG"'
           check "offline: nothing tried to reach Gemini" '! grep -q "\[voice\] connecting" "$LOG"'

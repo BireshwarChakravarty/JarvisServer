@@ -12,7 +12,7 @@ struct RoomView: View {
 
     var body: some View {
         GeometryReader { g in
-            let size = min(g.size.height * 0.5, g.size.width * 0.42)
+            let size = min(g.size.height * 0.56, g.size.width * 0.44)
             ZStack {
                 Ambient(phase: conductor.phase).ignoresSafeArea()
                 VStack(spacing: 0) {
@@ -21,7 +21,7 @@ struct RoomView: View {
                         Instruments(phase: conductor.phase, history: conductor.history,
                                     working: conductor.jobs.filter { $0.status == .working }.count, size: size)
                         if let renderer {
-                            CoreView(renderer: renderer).frame(width: size, height: size)
+                            CoreView(renderer: renderer).frame(width: size * 1.5, height: size * 1.5)
                         }
                     }
                     .frame(height: size)
