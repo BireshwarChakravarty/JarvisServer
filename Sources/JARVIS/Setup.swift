@@ -169,10 +169,12 @@ struct SetupView: View {
                 if case .ok = m.hearing { Primary("Continue") { m.next() } }
                 else { Primary(m.hearing == .working ? "Waiting for you…" : "Allow the microphone") { Task { await m.allowHearing() } }.disabled(m.hearing == .working) }
             case .voice:
-                Button("Use the Mac's voice for now") { m.skipVoice() }.buttonStyle(.plain).foregroundStyle(Color(Design.dim))
                 if case .ok = m.voice { Primary("Continue") { m.next() } }
-                else { Primary(m.voice == .working ? "Connecting…" : "Check my voice") { Task { await m.checkVoice() } }
-                        .disabled(m.voice == .working || (m.key.isEmpty && m.settings.geminiKey == nil)) }
+                else {
+                    Button("Use the Mac's voice for now") { m.skipVoice() }.buttonStyle(.plain).foregroundStyle(Color(Design.dim))
+                    Primary(m.voice == .working ? "Connecting…" : "Check my voice") { Task { await m.checkVoice() } }
+                        .disabled(m.voice == .working || (m.key.isEmpty && m.settings.geminiKey == nil))
+                }
             case .brain:
                 if case .ok = m.brain { Primary("Continue") { m.next() } }
                 else {
