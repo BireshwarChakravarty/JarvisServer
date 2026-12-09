@@ -125,12 +125,12 @@ import Testing
     }
 
     @Test func characterStaysInCharacter() {
-        let c = Character(address: "sir", city: "Kolkata", timeZone: TimeZone(identifier: "Asia/Kolkata")!)
+        let c = Character(address: "sir", city: "Lisbon", timeZone: TimeZone(identifier: "Europe/Lisbon")!)
         let v = c.voice(now: Date(timeIntervalSince1970: 1_796_740_000))
         #expect(v.contains("do_task"))
-        #expect(v.contains("Asia/Kolkata"))
+        #expect(v.contains("Europe/Lisbon"))
         #expect(v.contains("24-hour"))
-        #expect(v.contains("Kolkata"))
+        #expect(v.contains("Lisbon"))
         #expect(!v.contains("Iron Man"))                     // an original character, not a film's
         #expect(c.brain().contains("one to three short plain sentences"))
     }
