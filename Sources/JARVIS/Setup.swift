@@ -129,12 +129,12 @@ struct SetupView: View {
         case .you:
             Title("First, you.")
             Prose("How should I address you, and where are you? (For the weather and the time.)")
-            Field("He calls you", text: Bindable(m.settings).address)
+            Field("What I call you", text: Bindable(m.settings).address)
             Field("Your city (optional)", text: Bindable(m.settings).city)
         case .hearing:
             Title("Let me hear you.")
             Prose("I listen for my name on this Mac. Nothing you say leaves the Mac until you say “Jarvis”.")
-            StatusLine(status: m.hearing)
+            StatusLine(status: m.hearing, working: "Waiting for you to allow the microphone…")
         case .voice:
             Title("My voice.")
             Prose("My natural voice is Google's Gemini, free with a key from Google AI Studio. On the free tier, Google may use conversations to improve its products.")
@@ -144,15 +144,15 @@ struct SetupView: View {
                 .textFieldStyle(.plain).font(.system(size: 15))
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color(Design.surface)).stroke(Color(Design.hairline)))
-            StatusLine(status: m.voice)
+            StatusLine(status: m.voice, working: "Connecting to Gemini…")
         case .brain:
             Title("My mind.")
             Prose("The real work (your calendar, mail, apps, the web) is done by Claude Code, on your own Claude plan. No API key, no extra bill.")
-            StatusLine(status: m.brain)
+            StatusLine(status: m.brain, working: "Asking Claude Code…")
         case .tryIt:
             Title("Say “Jarvis”.")
             Prose("Just my name, from where you normally sit.")
-            StatusLine(status: m.name)
+            StatusLine(status: m.name, working: "Listening for you…")
         }
     }
 
@@ -216,18 +216,22 @@ private struct Field: View {
     @Binding var text: String
     init(_ l: String, text: Binding<String>) { label = l; _text = text }
     var body: some View {
-        TextField(label, text: $text).textFieldStyle(.plain).font(.system(size: 15))
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color(Design.surface)).stroke(Color(Design.hairline)))
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(Color(Design.dim))
+            TextField(label, text: $text).textFieldStyle(.plain).font(.system(size: 15))
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color(Design.surface)).stroke(Color(Design.hairline)))
+        }
     }
 }
 
 private struct StatusLine: View {
     let status: SetupModel.Status
+    var working = "Checking…"
     var body: some View {
         switch status {
         case .idle: EmptyView()
-        case .working: HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Checking…").foregroundStyle(Color(Design.dim)) }.font(.system(size: 14))
+        case .working: HStack(spacing: 8) { ProgressView().controlSize(.small); Text(working).foregroundStyle(Color(Design.dim)) }.font(.system(size: 14))
         case .ok(let s): Label(s, systemImage: "checkmark.circle.fill").foregroundStyle(Color(Design.him)).font(.system(size: 14))
         case .failed(let s): Label(s, systemImage: "exclamationmark.circle.fill").foregroundStyle(Color(Design.problem)).font(.system(size: 14))
                 .fixedSize(horizontal: false, vertical: true)

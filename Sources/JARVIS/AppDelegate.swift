@@ -27,8 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         w.isReleasedWhenClosed = false
         w.delegate = self
         if !settings.onboarded { screen.setup = makeSetup() }
-        w.contentView = NSHostingView(rootView: Root(screen: screen, renderer: renderer, conductor: conductor,
-                                                     openSettings: { [weak self] in self?.showSettings() }))
+        let host = NSHostingView(rootView: Root(screen: screen, renderer: renderer, conductor: conductor,
+                                                openSettings: { [weak self] in self?.showSettings() }))
+        host.sizingOptions = []          // the window sets the size; the content never resizes the window
+        w.contentView = host
         w.setFrameAutosaveName("JARVIS")
         if !w.setFrameUsingName("JARVIS") { w.center() }
         w.makeKeyAndOrderFront(nil)
@@ -117,11 +119,14 @@ struct Root: View {
     let openSettings: () -> Void
 
     var body: some View {
-        if let setup = screen.setup {
-            SetupView(m: setup, renderer: renderer).transition(.opacity)
-        } else {
-            RoomView(renderer: renderer, conductor: conductor, openSettings: openSettings).transition(.opacity)
+        Group {
+            if let setup = screen.setup {
+                SetupView(m: setup, renderer: renderer).transition(.opacity)
+            } else {
+                RoomView(renderer: renderer, conductor: conductor, openSettings: openSettings).transition(.opacity)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
