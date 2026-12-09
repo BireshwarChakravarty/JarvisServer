@@ -26,6 +26,7 @@ check() { if eval "$2"; then echo "[PASS] $1"; else echo "[FAIL] $1"; ok=0; fi; 
 limit 60 say -v Daniel -o "$T/ask.wav" --data-format=LEI16@16000 "Jarvis, what time is it?" || echo "couldn't render the test speech"
 ls -la "$T/ask.wav" 2>/dev/null
 
+defaults write com.jarvis.mac onboarded -bool true      # setup is photographed separately
 "$T/py/bin/python" "$HERE/standin_gemini.py" "$SLOG" & SERVER=$!
 : > "$LOG"
 open --env JARVIS_ECHO_CANCELLATION=off --env JARVIS_LIVE_URL=ws://127.0.0.1:8765 --env JARVIS_CLAUDE="$HERE/standin_claude.sh" \

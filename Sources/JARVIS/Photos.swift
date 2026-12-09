@@ -34,7 +34,7 @@ enum Photos {
         ]
     }()
 
-    static func take(window: NSWindow, conductor: Conductor, into folder: URL) async {
+    static func take(window: NSWindow, conductor: Conductor, screen: Screen, setup: SetupModel, into folder: URL) async {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var failed = 0
         for m in moments {
@@ -46,6 +46,28 @@ enum Photos {
             } else {
                 failed += 1
                 print("FAIL could not photograph \(m.name)")
+            }
+        }
+        // first-run setup, each step as it looks part-way through
+        screen.setup = setup
+        let steps: [(String, SetupModel.Step, () -> Void)] = [
+            ("welcome", .welcome, {}),
+            ("you", .you, { setup.settings.city = "London" }),
+            ("hearing", .hearing, { setup.hearing = .ok("He can hear you, and won't hear himself.") }),
+            ("voice", .voice, { setup.voice = .ok("Connected, and he said hello.") }),
+            ("brain", .brain, { setup.brain = .failed("Claude Code isn't signed in. Open Terminal, run claude, type /login, then check again.") }),
+            ("try", .tryIt, { setup.name = .working }),
+        ]
+        for (name, step, prepare) in steps {
+            setup.step = step
+            prepare()
+            try? await Task.sleep(for: .seconds(1.2))
+            if let img = await capture(window) {
+                SelfTest.save(img, folder.appendingPathComponent("setup-\(name).png"))
+                print("photographed setup \(name)")
+            } else {
+                failed += 1
+                print("FAIL could not photograph setup \(name)")
             }
         }
         exit(failed == 0 ? 0 : 1)

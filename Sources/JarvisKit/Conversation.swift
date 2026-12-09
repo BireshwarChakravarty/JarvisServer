@@ -54,7 +54,8 @@ public struct Conversation: Sendable {
     public enum Effect: Equatable, Sendable {
         case connectLive(resume: String?)
         case disconnectLive
-        case send(String)
+        /// Something for the voice (the active provider encodes it).
+        case voice(VoiceCommand)
         /// Whether microphone audio goes to the voice. Only while you're talking to him.
         case streamMic(Bool)
         case play(Data)
@@ -103,7 +104,7 @@ public struct Conversation: Sendable {
     private var turnDone = true
     private var lastActivity: Double = 0
     private var resumeHandle: String?
-    private var pending: [String] = []          // messages waiting for the connection
+    private var pending: [VoiceCommand] = []    // waiting for the connection
     private var toolNames: [String: String] = [:]
     private var jobCounter = 0
     private let wake = WakeWord()
@@ -158,7 +159,7 @@ public struct Conversation: Sendable {
                 break
             }
             fx += open()
-            fx += send(try? Live.text(t))
+            fx += send(.text(t))
 
         case .live(let e):
             fx += live(e, now: now)
@@ -202,7 +203,7 @@ public struct Conversation: Sendable {
         case .mute(let on):
             muted = on
             if on {
-                if micOpen { micOpen = false; fx.append(.streamMic(false)); fx += send(try? Live.audioStreamEnd()) }
+                if micOpen { micOpen = false; fx.append(.streamMic(false)); fx += send(.audioStreamEnd) }
                 if playing { playing = false; fx.append(.stopPlayback) }
                 phase = .off
             } else if phase == .off {
@@ -222,7 +223,7 @@ public struct Conversation: Sendable {
             }
             // the conversation ends after a quiet spell, unless he's still talking or working
             guard phase == .listening, !playing, now - lastActivity > followUpSeconds else { break }
-            if micOpen { micOpen = false; fx.append(.streamMic(false)); fx += send(try? Live.audioStreamEnd()) }
+            if micOpen { micOpen = false; fx.append(.streamMic(false)); fx += send(.audioStreamEnd) }
             phase = .standby
             if !jobs.contains(where: { $0.status == .working }) { fx += close() }
         }
@@ -235,7 +236,7 @@ public struct Conversation: Sendable {
         case .ready:
             connected = true; connecting = false; ready = true
             if !muted, phase == .listening || phase == .thinking, !micOpen { micOpen = true; fx.append(.streamMic(true)) }
-            for m in pending { fx.append(.send(m)) }
+            for m in pending { fx.append(.voice(m)) }
             pending = []
         case .heard(let t):
             lastActivity = now
@@ -276,7 +277,7 @@ public struct Conversation: Sendable {
                 jobs.append(Job(id: id, request: request))
                 fx.append(.startJob(id: id, request: request))
             } else {
-                fx += send(try? Live.toolResponse(id: call.id, name: call.name, result: ["ok": false, "error": "No such tool."]))
+                fx += send(.toolResult(id: call.id, name: call.name, result: ["ok": false, "error": "No such tool."], scheduling: nil))
             }
         case .toolCancelled(let ids):
             for id in ids where jobs.contains(where: { $0.id == id && $0.status == .working }) {
@@ -333,7 +334,7 @@ public struct Conversation: Sendable {
     private mutating func respond(to id: String, result: JSONValue) -> [Effect] {
         let name = toolNames[id] ?? Self.doTask.name
         let waiting = phase == .listening || phase == .thinking
-        var fx = send(try? Live.toolResponse(id: id, name: name, result: result, scheduling: waiting ? .interrupt : .whenIdle))
+        var fx = send(.toolResult(id: id, name: name, result: result, scheduling: waiting ? .interrupt : .whenIdle))
         if !connected && !connecting { fx = open() + fx }
         return fx
     }
@@ -353,10 +354,9 @@ public struct Conversation: Sendable {
         return [.disconnectLive]
     }
 
-    private mutating func send(_ message: String?) -> [Effect] {
-        guard let message else { return [] }
-        if ready { return [.send(message)] }
-        pending.append(message)
+    private mutating func send(_ command: VoiceCommand) -> [Effect] {
+        if ready { return [.voice(command)] }
+        pending.append(command)
         return []
     }
 }

@@ -135,3 +135,15 @@ import Testing
         #expect(c.brain().contains("one to three short plain sentences"))
     }
 }
+
+@Suite struct VoicePlugin {
+    @Test func geminiEncodesEveryCommandAsItsDocumentedMessage() throws {
+        let w = GeminiWire()
+        #expect(try w.encode(.text("hi")) == Live.text("hi"))
+        #expect(try w.encode(.audioStreamEnd) == Live.audioStreamEnd())
+        #expect(try w.encode(.toolResult(id: "c", name: "do_task", result: "x", scheduling: .silent))
+                == Live.toolResponse(id: "c", name: "do_task", result: "x", scheduling: .silent))
+        #expect(try w.events(from: #"{"setupComplete":{}}"#) == [.ready])
+    }
+}
+

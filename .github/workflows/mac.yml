@@ -55,9 +55,9 @@ jobs:
           done
           open -W --stdout "$RUNNER_TEMP/photos-out.txt" --stderr "$RUNNER_TEMP/photos-out.txt" dist/JARVIS.app --args --photos "$RUNNER_TEMP/photos"
           cat "$RUNNER_TEMP/photos-out.txt" 2>/dev/null | tail -40
-          n=$(ls "$RUNNER_TEMP/photos"/window-*.png 2>/dev/null | wc -l | tr -d ' ')
+          n=$(ls "$RUNNER_TEMP/photos"/window-*.png "$RUNNER_TEMP/photos"/setup-*.png 2>/dev/null | wc -l | tr -d ' ')
           echo "$n window photographs"
-          [ "$n" = 6 ]
+          [ "$n" = 12 ]
       # The whole app, as you'd use it: "Jarvis, what time is it?" is spoken through a virtual sound
       # card into the microphone; his on-device ears must catch his name; the voice (a stand-in that
       # speaks Gemini Live's protocol) hears the request and hands a job to the brain (a stand-in for

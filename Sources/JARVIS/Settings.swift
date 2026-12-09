@@ -13,12 +13,15 @@ final class Settings {
     var city: String { didSet { d.set(city, forKey: "city") } }
     var voice: String { didSet { d.set(voice, forKey: "voice") } }
     var muted: Bool { didSet { d.set(muted, forKey: "muted") } }
+    /// First-run setup is done.
+    var onboarded: Bool { didSet { d.set(onboarded, forKey: "onboarded") } }
 
     init() {
         address = d.string(forKey: "address") ?? "sir"
         city = d.string(forKey: "city") ?? ""
         voice = d.string(forKey: "voice") ?? "Charon"
         muted = d.bool(forKey: "muted")
+        onboarded = d.bool(forKey: "onboarded")
     }
 
     var character: Character {

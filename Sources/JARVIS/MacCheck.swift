@@ -31,7 +31,7 @@ final class MacCheck {
     func run() async {
         guard !running else { return }
         running = true
-        defer { running = false; prompt = nil; conductor.earsHook = nil; conductor.brainHook = nil }
+        defer { running = false; prompt = nil }
         lines = [
             Line(id: "mic", title: "Microphone access"),
             Line(id: "echo", title: "Echo cancellation"),
@@ -69,13 +69,8 @@ final class MacCheck {
         // His name
         set("name", .running, "")
         prompt = "Say “Jarvis”"
-        var caught = false
-        conductor.earsHook = { text in if WakeWord().find(in: text) != nil { caught = true } }
-        let nameStart = Date()
-        while !caught, Date().timeIntervalSince(nameStart) < 10 { try? await Task.sleep(for: .milliseconds(100)) }
-        conductor.earsHook = nil
+        let caught = await Checks.name(conductor, seconds: 10)
         set("name", caught ? .passed : .failed, caught ? "Heard it." : "Didn't catch it in 10 seconds.")
-        await conductor.ears.refresh()
 
         // His own voice must not come back through the microphone
         set("self", .running, "")
@@ -100,43 +95,16 @@ final class MacCheck {
     }
 
     private func voiceAndBrain() async {
-        // Gemini: does the key work and does the voice accept his setup?
         set("voice", .running, "")
         if let key = conductor.settings.geminiKey {
-            let client = LiveClient()
-            var ready = false
-            var didClose = false
-            var why: String?
-            client.onEvent = { if $0 == .ready { ready = true } }
-            client.onClosed = { didClose = true; why = $0 }
-            client.connect(key: key, setup: Live.Setup(voice: conductor.settings.voice, languageCode: "en-GB",
-                                                       instruction: conductor.settings.character.voice(now: Date()),
-                                                       tools: [Conversation.doTask]))
-            let t = Date()
-            while !ready, !didClose, Date().timeIntervalSince(t) < 12 { try? await Task.sleep(for: .milliseconds(100)) }
-            client.disconnect()
-            if ready { set("voice", .passed, "Connected; voice “\(conductor.settings.voice)”.") }
-            else { set("voice", .failed, why ?? (didClose ? "Gemini closed the connection." : "No answer from Gemini in 12 seconds.")) }
+            let r = await Checks.voice(key: key, settings: conductor.settings, greet: false, play: { _ in })
+            set("voice", r.ok ? .passed : .failed, r.ok ? "Connected; voice “\(conductor.settings.voice)”." : r.detail)
         } else {
             set("voice", .failed, "No Gemini key yet. Add it above.")
         }
-
-        // Claude Code: does it answer on the plan?
         set("brain", .running, "")
-        guard Brain.claudePath() != nil else { set("brain", .failed, "Claude Code isn't installed."); finish(); return }
-        var answer: (String, Bool)?
-        conductor.brainHook = { id, e in
-            guard id == "mac-check" else { return false }
-            if case .done(let r, let ok) = e { answer = (r, ok) }
-            return true
-        }
-        conductor.brain.submit(id: "mac-check", request: "This is a connection check. Reply with exactly the word: ready")
-        let t = Date()
-        while answer == nil, Date().timeIntervalSince(t) < 90 { try? await Task.sleep(for: .milliseconds(200)) }
-        conductor.brainHook = nil
-        if let (r, ok) = answer, ok, r.lowercased().contains("ready") { set("brain", .passed, "Answered.") }
-        else if let (r, _) = answer { set("brain", .failed, r.isEmpty ? "It answered with an error." : String(r.prefix(160))) }
-        else { conductor.brain.cancel(id: "mac-check"); set("brain", .failed, "No answer in 90 seconds.") }
+        let b = await Checks.brain(conductor)
+        set("brain", b.ok ? .passed : .failed, b.detail)
         finish()
     }
 

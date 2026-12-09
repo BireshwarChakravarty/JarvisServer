@@ -82,8 +82,7 @@ import Testing
         // he's talking about something else when it finishes: it's said once he's free
         _ = go(.live(.audio(Data([1]))))
         let fx = go(.brain(jobID: "c1", .done(result: "Moved to 16:00.", ok: true)))
-        let expected = try Live.toolResponse(id: "c1", name: "do_task", result: ["ok": true, "result": "Moved to 16:00."], scheduling: .whenIdle)
-        #expect(fx == [.send(expected)])
+        #expect(fx == [.voice(.toolResult(id: "c1", name: "do_task", result: ["ok": true, "result": "Moved to 16:00."], scheduling: .whenIdle))])
         #expect(c.jobs.first?.status == .done)
     }
 
@@ -92,7 +91,7 @@ import Testing
         _ = go(.live(.toolCall(.init(id: "c2", name: "do_task", args: ["request": "x"]))))
         _ = go(.live(.turnComplete))
         let fx = go(.brain(jobID: "c2", .done(result: "Done.", ok: true)))
-        #expect(fx == [.send(try Live.toolResponse(id: "c2", name: "do_task", result: ["ok": true, "result": "Done."], scheduling: .interrupt))])
+        #expect(fx == [.voice(.toolResult(id: "c2", name: "do_task", result: ["ok": true, "result": "Done."], scheduling: .interrupt))])
     }
 
     @Test mutating func backgroundWorkKeepsTheVoiceConnectedAfterTheConversation() {
@@ -116,7 +115,7 @@ import Testing
     @Test mutating func unknownToolsAreRefused() throws {
         wake()
         let fx = go(.live(.toolCall(.init(id: "z", name: "format_disk", args: [:]))))
-        #expect(fx == [.send(try Live.toolResponse(id: "z", name: "format_disk", result: ["ok": false, "error": "No such tool."]))])
+        #expect(fx == [.voice(.toolResult(id: "z", name: "format_disk", result: ["ok": false, "error": "No such tool."], scheduling: nil))])
         #expect(c.jobs.isEmpty)
     }
 
@@ -144,7 +143,7 @@ import Testing
         #expect(go(.typed("  what's the time  ")) == [.connectLive(resume: nil)])
         #expect(c.phase == .thinking)
         let fx = go(.live(.ready))
-        #expect(fx == [.streamMic(true), .send(try Live.text("what's the time"))])
+        #expect(fx == [.streamMic(true), .voice(.text("what's the time"))])
     }
 
     @Test mutating func aDroppedConnectionResumesWhereItWas() {

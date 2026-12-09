@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let settings = Settings()
     private lazy var conductor = Conductor(settings: settings)
     private lazy var check = MacCheck(conductor: conductor)
+    private let screen = Screen()
 
     func applicationDidFinishLaunching(_ n: Notification) {
         mainMenu()
@@ -25,8 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         w.contentMinSize = NSSize(width: 820, height: 560)
         w.isReleasedWhenClosed = false
         w.delegate = self
-        w.contentView = NSHostingView(rootView: RoomView(renderer: renderer, conductor: conductor,
-                                                         openSettings: { [weak self] in self?.showSettings() }))
+        if !settings.onboarded { screen.setup = makeSetup() }
+        w.contentView = NSHostingView(rootView: Root(screen: screen, renderer: renderer, conductor: conductor,
+                                                     openSettings: { [weak self] in self?.showSettings() }))
         w.setFrameAutosaveName("JARVIS")
         if !w.setFrameUsingName("JARVIS") { w.center() }
         w.makeKeyAndOrderFront(nil)
@@ -35,10 +37,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--photos") {
             let folder = URL(fileURLWithPath: i + 1 < args.count ? args[i + 1] : NSTemporaryDirectory() + "jarvis-photos")
-            Task { await Photos.take(window: w, conductor: conductor, into: folder) }
+            screen.setup = nil
+            Task { await Photos.take(window: w, conductor: conductor, screen: screen, setup: makeSetup(), into: folder) }
             return
         }
-        Task { await conductor.start() }
+        // first run: setup starts listening when it asks for the microphone
+        if settings.onboarded { Task { await conductor.start() } }
+    }
+
+    private func makeSetup() -> SetupModel {
+        let m = SetupModel(settings: settings, conductor: conductor)
+        m.onFinish = { [weak self] in self?.screen.setup = nil }
+        return m
     }
 
     func applicationWillTerminate(_ n: Notification) { conductor.stop() }
@@ -90,6 +100,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         editItem.submenu = edit
         menu.addItem(editItem)
         NSApp.mainMenu = menu
+    }
+}
+
+/// Which screen the window shows: first-run setup, or the room.
+@MainActor
+@Observable
+final class Screen {
+    var setup: SetupModel?
+}
+
+struct Root: View {
+    var screen: Screen
+    let renderer: CoreRenderer?
+    let conductor: Conductor
+    let openSettings: () -> Void
+
+    var body: some View {
+        if let setup = screen.setup {
+            SetupView(m: setup, renderer: renderer).transition(.opacity)
+        } else {
+            RoomView(renderer: renderer, conductor: conductor, openSettings: openSettings).transition(.opacity)
+        }
     }
 }
 

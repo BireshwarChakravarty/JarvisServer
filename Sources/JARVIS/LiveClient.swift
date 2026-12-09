@@ -2,9 +2,12 @@
 import Foundation
 import JarvisKit
 
-/// One WebSocket to Gemini Live. Sends what the conversation decides; hands back every event.
+/// One WebSocket to his voice. Sends what the conversation decides, in the voice's own wire format
+/// (Gemini Live today), and hands back every event.
 @MainActor
 final class LiveClient: NSObject, URLSessionWebSocketDelegate {
+    /// The voice provider's wire format: the plugin point for other voices.
+    let wire: any VoiceWire = GeminiWire()
     var onEvent: ((Live.Event) -> Void)?
     var onClosed: ((String?) -> Void)?
 
@@ -27,8 +30,16 @@ final class LiveClient: NSObject, URLSessionWebSocketDelegate {
         session = s
         task = t
         t.resume()
-        do { send(try setup.message()) } catch { fail("Couldn't prepare the setup: \(error.localizedDescription)") }
+        do { send(try wire.setup(setup)) } catch { fail("Couldn't prepare the setup: \(error.localizedDescription)") }
         receive(t)
+    }
+
+    func send(_ c: VoiceCommand) {
+        do { send(try wire.encode(c)) } catch { NSLog("JARVIS: couldn't encode \(c)") }
+    }
+
+    func sendAudio(_ pcm16: Data) {
+        if let m = try? wire.audio(pcm16) { send(m) }
     }
 
     func send(_ text: String) {
@@ -60,7 +71,7 @@ final class LiveClient: NSObject, URLSessionWebSocketDelegate {
                     @unknown default: text = nil
                     }
                     if let text {
-                        do { for e in try Live.events(from: text) { self.onEvent?(e) } }
+                        do { for e in try self.wire.events(from: text) { self.onEvent?(e) } }
                         catch { NSLog("JARVIS: unreadable Gemini message: \(text.prefix(200))") }
                     }
                     self.receive(t)

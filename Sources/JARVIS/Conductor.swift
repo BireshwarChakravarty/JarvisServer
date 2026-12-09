@@ -33,6 +33,7 @@ final class Conductor {
     @ObservationIgnored private var refreshing = false
     @ObservationIgnored private let started = Date()
     @ObservationIgnored private var lastTick: Double = 0
+    @ObservationIgnored private var startedListening = false
     @ObservationIgnored private let localVoice = LocalVoice()
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private var online = true
@@ -40,6 +41,8 @@ final class Conductor {
     @ObservationIgnored var earsHook: ((String) -> Void)?
     /// While the Mac check runs, the brain's events for its own job go to it.
     @ObservationIgnored var brainHook: ((String, ClaudeStream.Event) -> Bool)?
+    /// While a check runs, a failed job of its own goes to it.
+    @ObservationIgnored var brainFailHook: ((String, String) -> Bool)?
 
     init(settings: Settings) {
         self.settings = settings
@@ -49,7 +52,11 @@ final class Conductor {
             if let hook = self.brainHook, hook(id, e) { return }
             self.input(.brain(jobID: id, e))
         }
-        brain.onFailed = { [weak self] id, why in self?.input(.brainFailed(jobID: id, reason: why)) }
+        brain.onFailed = { [weak self] id, why in
+            guard let self else { return }
+            if let hook = self.brainFailHook, hook(id, why) { return }
+            self.input(.brainFailed(jobID: id, reason: why))
+        }
         live.onEvent = { [weak self] e in self?.input(.live(e)) }
         live.onClosed = { [weak self] why in self?.input(.liveClosed(reason: why)) }
         ears.onText = { [weak self] text in
@@ -146,6 +153,8 @@ final class Conductor {
 
     /// Asks for the microphone, starts listening for his name, and starts the clock.
     func start() async {
+        guard !startedListening else { return }
+        startedListening = true
         let mic = Self.testSpeech ? .authorized : AVCaptureDevice.authorizationStatus(for: .audio)
         Log.info("app", "starting; microphone permission: \(Self.testSpeech ? "not needed (recorded speech)" : Self.describe(mic))")
         if mic == .denied || mic == .restricted {
@@ -258,13 +267,13 @@ final class Conductor {
             live.connect(key: key, setup: setup)
         case .disconnectLive:
             live.disconnect()
-        case .send(let m):
+        case .voice(let m):
             live.send(m)
         case .streamMic(let on):
             if on, woke {
                 // "Jarvis, …" arrives whole: start with the last few seconds
                 let pre = audio.recent(2.5)
-                if !pre.isEmpty, let m = try? Live.audio(pre) { live.send(m) }
+                if !pre.isEmpty { live.sendAudio(pre) }
             }
             woke = false
         case .play(let pcm):
@@ -291,7 +300,7 @@ final class Conductor {
         guard c.inConversation, live.isOpen, !settings.muted else { return }
         // without echo cancellation he'd hear himself: don't send while he's speaking
         if !audio.echoCancelling && audio.isPlaying { return }
-        if let m = try? Live.audio(pcm) { live.send(m) }
+        live.sendAudio(pcm)
     }
 
     private func tickFrame() {
