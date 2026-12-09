@@ -125,19 +125,19 @@ struct SetupView: View {
         switch m.step {
         case .welcome:
             Title("Good \(Self.partOfDay()).")
-            Body("I'm JARVIS. I live on this Mac, listen for my name, and get things done for you. Setting me up takes about two minutes.")
+            Prose("I'm JARVIS. I live on this Mac, listen for my name, and get things done for you. Setting me up takes about two minutes.")
         case .you:
             Title("First, you.")
-            Body("How should I address you, and where are you? (For the weather and the time.)")
+            Prose("How should I address you, and where are you? (For the weather and the time.)")
             Field("He calls you", text: Bindable(m.settings).address)
             Field("Your city (optional)", text: Bindable(m.settings).city)
         case .hearing:
             Title("Let me hear you.")
-            Body("I listen for my name on this Mac. Nothing you say leaves the Mac until you say “Jarvis”.")
+            Prose("I listen for my name on this Mac. Nothing you say leaves the Mac until you say “Jarvis”.")
             StatusLine(status: m.hearing)
         case .voice:
             Title("My voice.")
-            Body("My natural voice is Google's Gemini, free with a key from Google AI Studio. On the free tier, Google may use conversations to improve its products.")
+            Prose("My natural voice is Google's Gemini, free with a key from Google AI Studio. On the free tier, Google may use conversations to improve its products.")
             Link("Get a free key from Google AI Studio", destination: URL(string: "https://aistudio.google.com/apikey")!)
                 .font(.system(size: 14)).foregroundStyle(Color(Design.him))
             SecureField(m.settings.geminiKey == nil ? "Paste your Gemini key" : "Key saved. Paste a new one to replace it", text: $m.key)
@@ -147,11 +147,11 @@ struct SetupView: View {
             StatusLine(status: m.voice)
         case .brain:
             Title("My mind.")
-            Body("The real work (your calendar, mail, apps, the web) is done by Claude Code, on your own Claude plan. No API key, no extra bill.")
+            Prose("The real work (your calendar, mail, apps, the web) is done by Claude Code, on your own Claude plan. No API key, no extra bill.")
             StatusLine(status: m.brain)
         case .tryIt:
             Title("Say “Jarvis”.")
-            Body("Just my name, from where you normally sit.")
+            Prose("Just my name, from where you normally sit.")
             StatusLine(status: m.name)
         }
     }
@@ -202,7 +202,7 @@ private struct Title: View {
     var body: some View { Text(text).font(.system(size: 30, weight: .light)).foregroundStyle(Color(Design.text)) }
 }
 
-private struct Body: View {
+private struct Prose: View {
     let text: String
     init(_ t: String) { text = t }
     var body: some View {
