@@ -68,6 +68,21 @@ import Testing
         #expect(go(.hush) == [])                       // nothing to stop
     }
 
+    @Test mutating func aTimerEndingIsSaidUnprompted() {
+        #expect(go(.announce("The tea timer has finished.")) == [.connectLive(resume: nil)])
+        #expect(c.phase == .thinking)
+        let fx = go(.live(.ready))
+        #expect(fx.contains(.streamMic(true)))       // you can answer him
+        guard case .voice(.text(let note))? = fx.last else { Issue.record("no note sent"); return }
+        #expect(note.contains("The tea timer has finished."))
+        #expect(note.contains("Not from the user"))
+    }
+
+    @Test mutating func mutedMeansNoAnnouncements() {
+        _ = go(.mute(true))
+        #expect(go(.announce("The tea timer has finished.")) == [])
+    }
+
     @Test mutating func aQuietSpellEndsTheConversationAndClosesTheMicrophone() {
         wake()
         _ = go(.live(.audio(Data([1]))))
@@ -207,6 +222,13 @@ import Testing
         _ = go(.typed("open mail"))
         #expect(c.phase == .thinking)
         #expect(go(.brainFailed(jobID: "local-1", reason: "Claude Code isn't installed on this Mac.")) == [.speakLocally("Claude Code isn't installed on this Mac.")])
+    }
+
+    @Test mutating func offlineHeSaysItInTheMacsVoice() {
+        #expect(go(.announce("The tea timer has finished.")) == [.speakLocally("The tea timer has finished.")])
+        #expect(c.phase == .speaking)
+        _ = go(.playbackDrained)
+        #expect(c.phase == .standby)
     }
 
     @Test mutating func typingWorksOffline() {

@@ -50,6 +50,8 @@ public struct Conversation: Sendable {
         case mute(Bool)
         /// You pressed Stop (or Esc twice): he stops talking at once and listens.
         case hush
+        /// Something the Mac needs him to tell you unprompted (a timer has ended).
+        case announce(String)
         case tick
     }
 
@@ -219,6 +221,21 @@ public struct Conversation: Sendable {
             fx.append(.stopPlayback)
             if offline { offline = false; phase = muted ? .off : .standby }
             else { phase = .listening; lastActivity = now }
+
+        case .announce(let note):
+            guard !muted else { break }
+            lastActivity = now
+            if !voiceAvailable {
+                offline = true
+                said = note
+                phase = .speaking
+                playing = true
+                fx.append(.speakLocally(note))
+                break
+            }
+            if !inConversation { heard = ""; said = ""; phase = .thinking }
+            fx += open()
+            fx += send(.text("(Not from the user; a note from this Mac: \(note) Tell them now, in a sentence.)"))
 
         case .tick:
             if offline, phase == .listening {

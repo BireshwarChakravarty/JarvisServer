@@ -34,8 +34,10 @@ enum Fonts {
               let files = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else {
             NSLog("JARVIS: bundled fonts not found"); return
         }
-        let fonts = files.filter { $0.pathExtension == "ttf" } as CFArray
-        CTFontManagerRegisterFontsForURLs(fonts, .process, nil)
+        // (already registered through the bundle's ATSApplicationFontsPath is fine: that just fails quietly)
+        for url in files where url.pathExtension == "ttf" {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
     }
 
     /// Whether a font is available (for the self-test).
