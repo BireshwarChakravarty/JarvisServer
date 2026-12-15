@@ -27,8 +27,8 @@ final class VoiceSetup {
     /// Downloads (if needed), loads and plays the chosen voice.
     func get() async {
         state = .downloading(0)
-        let r = await Checks.voice(conductor, speak: nil) { p in
-            Task { @MainActor [weak self] in
+        let r = await Checks.voice(conductor, speak: nil) { [weak self] p in
+            Task { @MainActor in
                 if case .downloading = self?.state { self?.state = .downloading(p) }
             }
         }
