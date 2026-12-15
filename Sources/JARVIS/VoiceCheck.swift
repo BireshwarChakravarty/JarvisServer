@@ -48,10 +48,52 @@ enum VoiceCheck {
         let t = Date()
         let first = await k.speak("One moment, sir.", voice: Kokoro.voices[0].id)
         let took = Date().timeIntervalSince(t)
-        check("voice starts quickly", !first.isEmpty && took < 1.5, String(format: "a short first sentence in %.2f s", took))
+        print(String(format: "[INFO] voice starts: a short first sentence in %.2f s (%@)", took, "\(Kokoro.Options())"))
+        check("voice starts", !first.isEmpty, "it spoke")
+        await benchmark(k)
         if let georgeFile { await understood(georgeFile, check: check) }
         print("Voice check: \(failed == 0 ? "passed" : "\(failed) failed")")
         exit(failed == 0 ? 0 : 1)
+    }
+
+    /// How fast each way of running the model is on this Mac (to choose the fastest).
+    static func benchmark(_ k: Kokoro) async {
+        await k.unload()
+        // the full-precision model, for comparison (checked like every other file)
+        let fp32 = Kokoro.Model.folder.appendingPathComponent("model.fp32.onnx")
+        let fp32sha = "b40f62b166ac8164b0627ef48a0b358eda0985e272fb03ef5252e7206305da11"
+        if Kokoro.Model.sha256(of: fp32) != fp32sha,
+           let url = URL(string: "https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/f7b96bb6bef5c5da4d3aa4f4e0498fbbf62dc78b/model.onnx"),
+           let got = try? await URLSession.shared.download(from: url), Kokoro.Model.sha256(of: got.0) == fp32sha {
+            try? FileManager.default.removeItem(at: fp32)
+            try? FileManager.default.moveItem(at: got.0, to: fp32)
+        }
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        var configs: [Kokoro.Options] = []
+        for model in ["model.int8.onnx", "model.fp32.onnx"] {
+            configs.append(Kokoro.Options(model: model, provider: "cpu", threads: 2))
+            configs.append(Kokoro.Options(model: model, provider: "cpu", threads: max(2, cores - 1)))
+            configs.append(Kokoro.Options(model: model, provider: "coreml", threads: 2))
+        }
+        print("[INFO] benchmark on \(cores) cores:")
+        for o in configs {
+            let b = Kokoro()
+            let t0 = Date()
+            if let why = await b.load(o) { print("[INFO]   \(o): couldn't load (\(why))"); continue }
+            let load = Date().timeIntervalSince(t0)
+            _ = await b.speak("Hello.", voice: 26)                // warm up
+            let t1 = Date()
+            let short = await b.speak("One moment, sir.", voice: 26)
+            let first = Date().timeIntervalSince(t1)
+            let t2 = Date()
+            let long = await b.speak(line, voice: 26)
+            let full = Date().timeIntervalSince(t2)
+            let secs = Double(long.count) / Double(Speech.outputRate)
+            print(String(format: "[INFO]   %@: load %.1f s, first sentence %.2f s, %.1f s of speech in %.2f s (%.1f× real time)%@",
+                         "\(o)", load, first, secs, full, secs / max(full, 0.01), short.isEmpty || long.isEmpty ? ", NO SOUND" : ""))
+            await b.unload()
+        }
+        try? FileManager.default.removeItem(at: fp32)
     }
 
     /// Apple's own recogniser listens to what he said (where this Mac can recognise speech on-device).

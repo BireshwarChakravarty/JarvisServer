@@ -25,6 +25,14 @@ final class Kokoro: @unchecked Sendable {
 
     static let sampleRate = 24_000
 
+    /// How the model runs: which file, on what, with how many threads.
+    struct Options: Sendable, CustomStringConvertible {
+        var model = "model.int8.onnx"
+        var provider = "cpu"
+        var threads = max(2, min(8, ProcessInfo.processInfo.activeProcessorCount - 2))
+        var description: String { "\(model), \(provider), \(threads) threads" }
+    }
+
     private let queue = DispatchQueue(label: "jarvis.kokoro", qos: .userInitiated)
     private var tts: OpaquePointer?
     private let lock = NSLock()
@@ -34,16 +42,28 @@ final class Kokoro: @unchecked Sendable {
 
     deinit { if let tts { SherpaOnnxDestroyOfflineTts(tts) } }
 
+    /// Frees the model (to load it differently).
+    func unload() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            queue.async {
+                if let t = self.lock.withLock({ self.tts }) { SherpaOnnxDestroyOfflineTts(t) }
+                self.lock.withLock { self.tts = nil }
+                c.resume()
+            }
+        }
+    }
+
     /// Loads the model (about a second or two); returns why it couldn't.
-    func load() async -> String? {
+    func load(_ options: Options = Options()) async -> String? {
         if ready { return nil }
         guard Model.installed else { return "His voice isn't downloaded yet." }
+        guard FileManager.default.fileExists(atPath: Model.folder.appendingPathComponent(options.model).path) else { return "\(options.model) is missing." }
         return await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
             queue.async {
                 let dir = Model.folder.path
                 var config = SherpaOnnxOfflineTtsConfig()
-                let paths: [String] = ["model.int8.onnx", "voices.bin", "tokens.txt", "espeak-ng-data", "lexicon-gb-en.txt"].map { "\(dir)/\($0)" }
-                let values: [String] = paths + ["en-gb-x-rp", "cpu"]
+                let paths: [String] = [options.model, "voices.bin", "tokens.txt", "espeak-ng-data", "lexicon-gb-en.txt"].map { "\(dir)/\($0)" }
+                let values: [String] = paths + ["en-gb-x-rp", options.provider]
                 let strings: [UnsafeMutablePointer<CChar>?] = values.map { strdup($0) }
                 defer { strings.forEach { free($0) } }
                 config.model.kokoro.model = UnsafePointer(strings[0])
@@ -54,7 +74,7 @@ final class Kokoro: @unchecked Sendable {
                 config.model.kokoro.lang = UnsafePointer(strings[5])
                 config.model.kokoro.length_scale = 1.0
                 config.model.provider = UnsafePointer(strings[6])
-                config.model.num_threads = Int32(max(2, min(6, ProcessInfo.processInfo.activeProcessorCount / 2)))
+                config.model.num_threads = Int32(options.threads)
                 config.model.debug = 0
                 config.max_num_sentences = 1
                 guard let t = SherpaOnnxCreateOfflineTts(&config) else {
