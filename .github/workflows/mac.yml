@@ -42,6 +42,19 @@ jobs:
         run: scripts/bundle.sh
       - name: Self-test inside the built app
         run: dist/JARVIS.app/Contents/MacOS/JARVIS --selftest "$RUNNER_TEMP/photos"
+      # The installer signs JARVIS with an identity made on the Mac once, so macOS keeps the
+      # permissions given to him through every update (a build's own signature changes each time).
+      - name: Permissions survive updates (the installer's signing)
+        run: |
+          export JARVIS_SIGNING_DIR="$RUNNER_TEMP/signing"
+          L="$RUNNER_TEMP/local"; mkdir -p "$L"
+          sign() { rm -rf "$L/JARVIS.app"; cp -R dist/JARVIS.app "$L/"; scripts/install.sh --sign "$L/JARVIS.app"; codesign -dr - "$L/JARVIS.app" 2>&1 | grep designated; }
+          first=$(sign); echo "first install: $first"
+          second=$(sign); echo "after an update: $second"
+          echo "$first" | grep -q 'certificate' && ! echo "$first" | grep -q cdhash
+          [ "$first" = "$second" ]
+          ! security list-keychains -d user | grep -q jarvis-signing
+          "$L/JARVIS.app/Contents/MacOS/JARVIS" --selftest "$RUNNER_TEMP/selftest-signed" | tail -3
       - name: Claude Code accepts how JARVIS starts it
         timeout-minutes: 8
         run: |
@@ -51,7 +64,9 @@ jobs:
       - name: Photographs of the window in every moment of a conversation
         run: |
           for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
-            sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('kTCCServiceScreenCapture', 'com.jarvis.mac', 0, 2, 3, 1, 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));" || true
+            for svc in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServicePostEvent; do
+              sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('$svc', 'com.jarvis.mac', 0, 2, 3, 1, 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));" || true
+            done
           done
           open -W --stdout "$RUNNER_TEMP/photos-out.txt" --stderr "$RUNNER_TEMP/photos-out.txt" dist/JARVIS.app --args --photos "$RUNNER_TEMP/photos"
           cat "$RUNNER_TEMP/photos-out.txt" 2>/dev/null | tail -40

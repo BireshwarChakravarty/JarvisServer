@@ -1,8 +1,69 @@
 #!/bin/bash
 # Installs (or updates) JARVIS from the latest published build, checks it against its published
-# checksum, and opens it.
+# checksum, signs it with this Mac's own JARVIS signing identity, and opens it.
 #   curl -fsSL https://github.com/BireshwarChakravarty/JarvisServer/releases/latest/download/install.sh | bash
+#
+# Why sign here: macOS remembers permissions (microphone, accessibility, calendars…) by who signed
+# an app. A build's own signature changes every time, so each update would ask again. Signed with
+# one identity made on this Mac and kept, every update keeps what you allowed.
 set -euo pipefail
+
+SIGN_DIR="${JARVIS_SIGNING_DIR:-$HOME/Library/Application Support/JARVIS/Signing}"
+SIGN_NAME="JARVIS Local Signing"
+
+# Makes the identity once: a code-signing certificate in its own keychain, whose password lives
+# beside it (readable only by you), so signing never asks for anything.
+make_identity() {
+  local kc="$1" pwf="$2" t pw before
+  t="$(mktemp -d)"
+  ( umask 077; openssl rand -hex 24 > "$pwf" )
+  pw="$(cat "$pwf")"
+  cat > "$t/cfg" <<CFG
+[req]
+distinguished_name=dn
+x509_extensions=ext
+prompt=no
+[dn]
+CN=$SIGN_NAME
+[ext]
+basicConstraints=critical,CA:false
+keyUsage=critical,digitalSignature
+extendedKeyUsage=critical,codeSigning
+CFG
+  openssl req -x509 -newkey rsa:2048 -nodes -days 7300 -config "$t/cfg" -keyout "$t/key.pem" -out "$t/cert.pem" 2>/dev/null
+  openssl pkcs12 -export -inkey "$t/key.pem" -in "$t/cert.pem" -name "$SIGN_NAME" -out "$t/id.p12" -passout "pass:$pw" 2>/dev/null
+  before="$(security list-keychains -d user)"
+  security create-keychain -p "$pw" "$kc"
+  # keep it out of the keychains apps search (it's only for signing JARVIS)
+  echo "$before" | sed -e 's/^ *"//' -e 's/"$//' | tr '\n' '\0' | xargs -0 security list-keychains -d user -s
+  security set-keychain-settings "$kc"
+  security unlock-keychain -p "$pw" "$kc"
+  security import "$t/id.p12" -k "$kc" -P "$pw" -T /usr/bin/codesign >/dev/null
+  security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc" >/dev/null
+  rm -rf "$t"
+}
+
+# Signs the app with this Mac's identity; falls back to the build's own signature if it can't.
+sign_locally() {
+  local app="$1" kc pwf hash
+  kc="$SIGN_DIR/jarvis-signing.keychain-db"; pwf="$SIGN_DIR/password"
+  mkdir -p "$SIGN_DIR"; chmod 700 "$SIGN_DIR"
+  if [ ! -f "$kc" ] || [ ! -f "$pwf" ]; then
+    rm -f "$kc" "$pwf"
+    make_identity "$kc" "$pwf" || return 1
+  fi
+  security unlock-keychain -p "$(cat "$pwf")" "$kc" || return 1
+  hash="$(security find-certificate -c "$SIGN_NAME" -Z "$kc" | awk '/SHA-1/{print $NF; exit}')"
+  [ -n "$hash" ] || return 1
+  codesign --force --sign "$hash" --keychain "$kc" --timestamp=none "$app" 2>&1 || return 1
+  codesign --verify "$app"
+}
+
+if [ "${1:-}" = "--sign" ]; then
+  sign_locally "$2"
+  exit $?
+fi
+
 BASE="https://github.com/BireshwarChakravarty/JarvisServer/releases/latest/download"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 echo "Downloading JARVIS…"
@@ -13,5 +74,10 @@ pkill -x JARVIS 2>/dev/null && sleep 1 || true
 rm -rf /Applications/JARVIS.app
 ditto -x -k "$TMP/JARVIS-macOS.zip" /Applications
 xattr -dr com.apple.quarantine /Applications/JARVIS.app 2>/dev/null || true
+if sign_locally /Applications/JARVIS.app >/dev/null; then
+  echo "Signed with this Mac's JARVIS identity: the permissions you give him stay through updates."
+else
+  echo "Couldn't sign with this Mac's JARVIS identity; macOS may ask for his permissions again after updates."
+fi
 echo "Installed $(defaults read /Applications/JARVIS.app/Contents/Info.plist CFBundleShortVersionString). Opening JARVIS…"
 open /Applications/JARVIS.app

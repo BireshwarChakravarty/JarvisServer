@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let screen = Screen()
     private let appearance = Appearance()
     private var island: Island?
+    private var ink: Ink?
     private var islandTimer: Timer?
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -66,6 +67,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.window?.makeKeyAndOrderFront(nil)
         }
         island = i
+        let ink = Ink(appearance: appearance)
+        self.ink = ink
+        conductor.hands.ink = { places, strong, seconds in ink.show(places, strong: strong, seconds: seconds) }
         islandTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { @Sendable [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.screen.setup == nil else { return }

@@ -31,6 +31,8 @@ final class MacHands {
     private(set) var timers: [RunningTimer] = []
     /// Tells the user something out loud (a timer has ended).
     @ObservationIgnored var announce: (String) -> Void = { _ in }
+    /// Shows on screen what he's looking at or about to press (screen rects as Accessibility gives them).
+    @ObservationIgnored var ink: ([(rect: CGRect, label: String)], _ strong: Bool, _ seconds: Double) -> Void = { _, _, _ in }
     @ObservationIgnored private var decision: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var timerTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var controls: [AXUIElement] = []
@@ -269,6 +271,16 @@ final class MacHands {
         (attr(e, name) as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    /// Where a control is on screen (top-left origin of the main display).
+    private static func frame(_ e: AXUIElement) -> CGRect? {
+        guard let p = attr(e, "AXPosition"), let s = attr(e, "AXSize"),
+              CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero, size = CGSize.zero
+        guard AXValueGetValue(unsafeBitCast(p, to: AXValue.self), .cgPoint, &point),
+              AXValueGetValue(unsafeBitCast(s, to: AXValue.self), .cgSize, &size), size.width > 0, size.height > 0 else { return nil }
+        return CGRect(origin: point, size: size)
+    }
+
     private static func element(_ v: CFTypeRef?) -> AXUIElement? {
         guard let v, CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
         return unsafeBitCast(v, to: AXUIElement.self)
@@ -304,6 +316,11 @@ final class MacHands {
         walk(window, 0)
         controls = found.map(\.0)
         controlsPID = app.processIdentifier
+        let marks: [(rect: CGRect, label: String)] = found.enumerated().compactMap { i, f in
+            guard let r = Self.frame(f.0) else { return nil }
+            return (rect: r, label: "\(i + 1)")
+        }
+        ink(marks, false, 3)
         let title = Self.text(window, "AXTitle").map { " “\($0)”" } ?? ""
         if found.isEmpty { return MCP.Reply("\(app.localizedName ?? "The app")'s window\(title) has no controls I can reach.") }
         let lines = found.enumerated().map { "#\($0.offset + 1) \($0.element.1)" }
@@ -318,6 +335,7 @@ final class MacHands {
     private func press(_ n: Int) -> MCP.Reply {
         guard Self.trusted() else { return .error(Self.noAccessibility) }
         guard let e = control(n) else { return .error("There's no #\(n); look again with ui_look.") }
+        if let f = Self.frame(e) { ink([(rect: f, label: "\(n)")], true, 1.4) }
         let r = AXUIElementPerformAction(e, "AXPress" as CFString)
         return r == .success ? MCP.Reply("Pressed #\(n).") : .error("#\(n) couldn't be pressed (\(r.rawValue)).")
     }
@@ -331,6 +349,7 @@ final class MacHands {
         if let n {
             guard let e = control(n) else { return .error("There's no #\(n); look again with ui_look.") }
             if Self.isSecure(e) { return .error("That's a password field. JARVIS never types passwords.") }
+            if let f = Self.frame(e) { ink([(rect: f, label: "\(n)")], true, 1.6) }
             NSRunningApplication(processIdentifier: controlsPID)?.activate()
             _ = AXUIElementSetAttributeValue(e, "AXFocused" as CFString, NSNumber(value: true))
             if AXUIElementSetAttributeValue(e, "AXValue" as CFString, text as CFString) == .success {

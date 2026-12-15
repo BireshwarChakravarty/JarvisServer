@@ -49,15 +49,21 @@ TIMERS=$(tool timers '{}')
 SEND=$(tool send_message '{"to":"+440000000000","text":"Test"}')
 WEATHER=$(tool weather '{"place":"London"}')
 FIND=$(tool find_files '{"query":"Info.plist","by":"name"}')
-OPEN=$(tool open '{"target":"TextEdit"}')
+OPEN=$(tool open '{"target":"TextEdit"}'); sleep 2; pkill -x TextEdit; sleep 1
 NOAUTH=$(curl -s -m 10 -o /dev/null -w "%{http_code}" -d '{}' "http://127.0.0.1:$PORT/mcp")
+# working another app through its controls: look, type into a field by its number, look again
+printf 'Notes\n' > "$T/note.txt"; open -a TextEdit "$T/note.txt"; sleep 4
+LOOK=$(tool ui_look '{"app":"TextEdit"}')
+N=$(printf '%s' "$LOOK" | grep -o '#[0-9]* text area' | head -1 | tr -dc '0-9')
+TYPED=$(tool ui_type "{\"number\":${N:-0},\"text\":\"Hello from JARVIS\"}")
+LOOK2=$(tool ui_look '{"app":"TextEdit"}')
+pkill -x TextEdit
 waitfor "timer finished: test" 20
 sleep 4
 echo "---- his hands ----"
-for v in INIT NOW TIMER TIMERS SEND WEATHER FIND OPEN NOAUTH; do echo "$v: $(printf '%s' "${!v}" | head -c 400)"; done
+for v in INIT NOW TIMER TIMERS SEND WEATHER FIND OPEN NOAUTH LOOK TYPED LOOK2; do echo "$v: $(printf '%s' "${!v}" | head -c 400)"; done
 echo "tools: $(printf '%s' "$LIST" | grep -o '"name":"[a-z_]*"' | tr '\n' ' ')"
 echo "the stand-in Claude Code's call: $(cat "$ARGS.mcp" 2>/dev/null | head -c 300)"
-osascript -e 'tell application "TextEdit" to quit saving no' >/dev/null 2>&1
 echo "---- JARVIS's log (online) ----"; cat "$LOG"
 echo "---- stand-in Gemini ----"; cat "$SLOG"
 echo "---- Claude Code was started with ----"; cat "$ARGS" 2>/dev/null || echo "(not started)"
@@ -88,6 +94,8 @@ check "hands: weather" 'echo "$WEATHER" | grep -q "London.*°C"'
 check "hands: finding files" 'echo "$FIND" | grep -q "\"isError\":false"'
 check "hands: opening an app" 'echo "$OPEN" | grep -q "Opened TextEdit"'
 check "hands: no one without the secret gets in" '[ "$NOAUTH" = 401 ]'
+check "hands: he sees another app's controls" 'echo "$LOOK" | grep -q "text area"'
+check "hands: he types into one by its number, and it's there" 'echo "$LOOK2" | grep -q "Hello from JARVIS"'
 
 : > "$LOG"
 open --env JARVIS_ECHO_CANCELLATION=off --env JARVIS_CLAUDE="$HERE/standin_claude.sh" --env STANDIN_ARGS="$ARGS" --env JARVIS_TEST_SPEECH="$T/ask.wav" --env JARVIS_TEST_HEARD="Jarvis what time is it" "$APP"
