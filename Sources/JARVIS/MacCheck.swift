@@ -98,7 +98,15 @@ final class MacCheck {
         set("voice", .running, "")
         if Kokoro.Model.installed {
             let r = await Checks.voice(conductor, speak: "This is my voice, \(conductor.settings.address).") { _ in }
-            set("voice", r.ok ? .passed : .failed, r.ok ? "\(conductor.settings.voice), running on this Mac." : r.detail)
+            // how quickly he can speak on this Mac: the time to make a typical sentence
+            let t = Date()
+            let pcm = await conductor.render("Your next meeting is the design review, at fourteen thirty.")
+            let took = Date().timeIntervalSince(t)
+            let seconds = Double(pcm.count) / Double(Speech.outputRate * 2)
+            let speed = String(format: "%.1f s of speech made in %.1f s", seconds, took)
+            Log.info("check", "voice speed: \(speed)")
+            set("voice", r.ok ? (took < seconds ? .passed : .info) : .failed,
+                r.ok ? "\(conductor.settings.voice), running on this Mac (\(speed)\(took < seconds ? "" : "; slower than he speaks, so long answers may pause between sentences")))." : r.detail)
         } else {
             set("voice", .failed, "Not downloaded yet: Settings › His voice.")
         }
