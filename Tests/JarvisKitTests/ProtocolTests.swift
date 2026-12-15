@@ -147,3 +147,39 @@ import Testing
     }
 }
 
+@Suite struct SetupOptions {
+    func object(_ s: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(s.utf8)) }
+
+    @Test func theBareMinimumIsModelAudioAndInstructions() throws {
+        let m = try object(Live.Setup(voice: "Puck", languageCode: "en-GB", instruction: "x",
+                                      tools: [Conversation.doTask], options: []).message())
+        #expect(m == ["setup": ["model": "models/gemini-4-live",
+                                "generationConfig": ["responseModalities": ["AUDIO"]],
+                                "systemInstruction": ["parts": [["text": "x"]]]]])
+    }
+
+    @Test func eachOptionAddsOnlyItsOwnPart() throws {
+        func setup(_ o: Live.Option) throws -> JSONValue {
+            try object(Live.Setup(voice: "Puck", languageCode: "en-GB", instruction: "x", tools: [Conversation.doTask], options: [o]).message())["setup"]!
+        }
+        #expect(try setup(.voice)["generationConfig"]?["speechConfig"] == ["voiceConfig": ["prebuiltVoiceConfig": ["voiceName": "Puck"]]])
+        #expect(try setup(.language)["generationConfig"]?["speechConfig"] == ["languageCode": "en-GB"])
+        #expect(try setup(.search)["tools"] == [["googleSearch": [:]]])
+        guard case .array(let tl)? = try setup(.functions)["tools"], case .array(let fns)? = tl.first?["functionDeclarations"] else { Issue.record("no functions"); return }
+        #expect(fns[0]["behavior"] == nil)                  // blocking unless nonBlocking is on too
+        #expect(try setup(.compression)["contextWindowCompression"] == ["slidingWindow": [:]])
+        #expect(try setup(.resumption)["sessionResumption"] == [:])
+        #expect(try setup(.interruptions)["realtimeInputConfig"] != nil)
+        #expect(try setup(.transcripts)["outputAudioTranscription"] == [:])
+    }
+
+    @Test func refusalsAreExplainedPlainly() {
+        #expect(Live.explain(closeCode: 1008, reason: "API key not valid. Please pass a valid API key.", httpStatus: nil).contains("didn't accept the key"))
+        #expect(Live.explain(closeCode: nil, reason: nil, httpStatus: 403).contains("didn't accept the key"))
+        #expect(Live.explain(closeCode: 1011, reason: "RESOURCE_EXHAUSTED", httpStatus: nil).contains("allowance"))
+        #expect(Live.explain(closeCode: 1007, reason: "Invalid voice name: Charon", httpStatus: nil) == "Gemini closed the connection: Invalid voice name: Charon")
+        #expect(Live.explain(closeCode: nil, reason: nil, httpStatus: 404).contains("isn't available"))
+        #expect(Live.explain(closeCode: 1006, reason: "", httpStatus: nil).contains("code 1006"))
+    }
+}
+

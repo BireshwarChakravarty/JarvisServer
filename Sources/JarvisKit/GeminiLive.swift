@@ -40,6 +40,35 @@ public enum Live {
         }
     }
 
+    /// The optional parts of a setup. Each can be left out, so if Gemini ever rejects one (a voice
+    /// name it doesn't know, a language it doesn't support) JARVIS can find which and work without it.
+    public enum Option: String, CaseIterable, Sendable, Codable {
+        case voice              // a chosen voice name
+        case language           // languageCode (en-GB)
+        case transcripts        // input and output transcription (his words on screen)
+        case functions          // do_task, his link to the brain
+        case nonBlocking        // do_task runs in the background
+        case search             // Google Search grounding
+        case interruptions      // talking over him stops him
+        case compression        // long conversations (sliding window)
+        case resumption         // reconnect without losing the conversation
+
+        /// What it is, in words, for telling the user what Gemini refused.
+        public var label: String {
+            switch self {
+            case .voice: return "the voice name"
+            case .language: return "British English"
+            case .transcripts: return "showing his words on screen"
+            case .functions: return "handing work to Claude"
+            case .nonBlocking: return "working in the background"
+            case .search: return "web search"
+            case .interruptions: return "talking over him"
+            case .compression: return "long conversations"
+            case .resumption: return "resuming a dropped conversation"
+            }
+        }
+    }
+
     public struct Setup: Sendable {
         public var voice: String
         public var languageCode: String?
@@ -47,44 +76,77 @@ public enum Live {
         public var tools: [Tool]
         public var googleSearch: Bool
         public var resumeHandle: String?
+        /// The optional parts to include (all of them unless Gemini rejected one).
+        public var options: Set<Option>
 
         public init(voice: String, languageCode: String? = nil, instruction: String, tools: [Tool] = [],
-                    googleSearch: Bool = true, resumeHandle: String? = nil) {
+                    googleSearch: Bool = true, resumeHandle: String? = nil, options: Set<Option> = Set(Option.allCases)) {
             self.voice = voice
             self.languageCode = languageCode
             self.instruction = instruction
             self.tools = tools
             self.googleSearch = googleSearch
             self.resumeHandle = resumeHandle
+            self.options = options
         }
 
         /// The first message on a connection. Fast mode (no thinking level), so tool results can be
         /// scheduled; sliding-window compression and resumption so a conversation can outlive the
         /// 10-minute connection and 15-minute session limits.
         public func message() throws -> String {
-            var speech: [String: JSONValue] = [
-                "voiceConfig": ["prebuiltVoiceConfig": ["voiceName": .string(voice)]],
-            ]
-            if let languageCode { speech["languageCode"] = .string(languageCode) }
+            let on = options
+            var speech: [String: JSONValue] = [:]
+            if on.contains(.voice), !voice.isEmpty {
+                speech["voiceConfig"] = ["prebuiltVoiceConfig": ["voiceName": .string(voice)]]
+            }
+            if on.contains(.language), let languageCode { speech["languageCode"] = .string(languageCode) }
+            var generation: [String: JSONValue] = ["responseModalities": ["AUDIO"]]
+            if !speech.isEmpty { generation["speechConfig"] = .object(speech) }
             var toolList: [JSONValue] = []
-            if !tools.isEmpty { toolList.append(["functionDeclarations": .array(tools.map(\.wire))]) }
-            if googleSearch { toolList.append(["googleSearch": [:]]) }
+            if on.contains(.functions), !tools.isEmpty {
+                let declarations: [JSONValue] = tools.map { t in
+                    var w = t.wire
+                    if !on.contains(.nonBlocking), case .object(var o) = w { o["behavior"] = nil; w = .object(o) }
+                    return w
+                }
+                toolList.append(["functionDeclarations": .array(declarations)])
+            }
+            if on.contains(.search), googleSearch { toolList.append(["googleSearch": [:]]) }
             var setup: [String: JSONValue] = [
                 "model": .string(Live.model),
-                "generationConfig": [
-                    "responseModalities": ["AUDIO"],
-                    "speechConfig": .object(speech),
-                ],
+                "generationConfig": .object(generation),
                 "systemInstruction": ["parts": [["text": .string(instruction)]]],
-                "realtimeInputConfig": ["activityHandling": "START_OF_ACTIVITY_INTERRUPTS"],
-                "contextWindowCompression": ["slidingWindow": [:]],
-                "sessionResumption": resumeHandle.map { ["handle": .string($0)] } ?? [:],
-                "inputAudioTranscription": [:],
-                "outputAudioTranscription": [:],
             ]
+            if on.contains(.interruptions) { setup["realtimeInputConfig"] = ["activityHandling": "START_OF_ACTIVITY_INTERRUPTS"] }
+            if on.contains(.compression) { setup["contextWindowCompression"] = ["slidingWindow": [:]] }
+            if on.contains(.resumption) { setup["sessionResumption"] = resumeHandle.map { ["handle": .string($0)] } ?? [:] }
+            if on.contains(.transcripts) {
+                setup["inputAudioTranscription"] = [:]
+                setup["outputAudioTranscription"] = [:]
+            }
             if !toolList.isEmpty { setup["tools"] = .array(toolList) }
             return try JSON.encode(JSONValue.object(["setup": .object(setup)]))
         }
+    }
+
+    /// Why a connection to his voice ended, as the user should read it. Gemini puts its reason in
+    /// the close message; the HTTP status covers a refusal before the conversation even starts.
+    public static func explain(closeCode: Int?, reason: String?, httpStatus: Int?) -> String {
+        let r = (reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let l = r.lowercased()
+        if l.contains("api key") || l.contains("api_key") || httpStatus == 401 || httpStatus == 403 {
+            return "Gemini didn't accept the key. Check it was copied whole, from Google AI Studio."
+        }
+        if l.contains("quota") || l.contains("resource_exhausted") || l.contains("rate limit") || httpStatus == 429 {
+            return "Gemini's free allowance is used up for now. Try again later."
+        }
+        if l.contains("not found") && l.contains("model") || httpStatus == 404 {
+            return "Gemini says the voice model isn't available to this key\(r.isEmpty ? "" : ": \(r)")."
+        }
+        if !r.isEmpty { return "Gemini closed the connection: \(r)" }
+        if let httpStatus, httpStatus >= 400 { return "Gemini refused the connection (HTTP \(httpStatus))." }
+        if let closeCode { return "Gemini closed the connection (code \(closeCode)) without saying why." }
+        return "The connection to Gemini dropped."
     }
 
     /// Microphone audio: 16-bit little-endian PCM at 16 kHz.

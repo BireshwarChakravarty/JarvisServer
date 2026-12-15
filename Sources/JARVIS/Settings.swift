@@ -13,6 +13,14 @@ final class Settings {
     var city: String { didSet { d.set(city, forKey: "city") } }
     var voice: String { didSet { d.set(voice, forKey: "voice") } }
     var muted: Bool { didSet { d.set(muted, forKey: "muted") } }
+    /// The optional parts of his voice's setup that Gemini accepts on this key (all, unless a check
+    /// found one it refuses).
+    var voiceOptions: Set<Live.Option> {
+        didSet {
+            let off = Live.Option.allCases.filter { !voiceOptions.contains($0) }.map(\.rawValue)
+            d.set(off, forKey: "voiceOptionsOff")
+        }
+    }
     /// First-run setup is done.
     var onboarded: Bool { didSet { d.set(onboarded, forKey: "onboarded") } }
 
@@ -22,6 +30,8 @@ final class Settings {
         voice = d.string(forKey: "voice") ?? "Charon"
         muted = d.bool(forKey: "muted")
         onboarded = d.bool(forKey: "onboarded")
+        let off = Set((d.stringArray(forKey: "voiceOptionsOff") ?? []).compactMap(Live.Option.init(rawValue:)))
+        voiceOptions = Set(Live.Option.allCases).subtracting(off)
     }
 
     var character: Character {

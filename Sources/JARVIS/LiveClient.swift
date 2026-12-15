@@ -14,6 +14,10 @@ final class LiveClient: NSObject, URLSessionWebSocketDelegate {
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
     private var closing = false
+    /// The setup check's record of this connection.
+    var attempt: Checks.Attempt?
+    /// Gemini accepted the setup on this connection.
+    private(set) var accepted = false
 
     var isOpen: Bool { task != nil }
 
@@ -24,6 +28,7 @@ final class LiveClient: NSObject, URLSessionWebSocketDelegate {
         let override = ProcessInfo.processInfo.environment["JARVIS_LIVE_URL"].flatMap(URL.init(string:))
         guard let url = override ?? Live.url(key: key) else { onClosed?("The Gemini address is invalid."); return }
         closing = false
+        accepted = false
         let s = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
         let t = s.webSocketTask(with: url)
         t.maximumMessageSize = 16 * 1024 * 1024
@@ -71,14 +76,36 @@ final class LiveClient: NSObject, URLSessionWebSocketDelegate {
                     @unknown default: text = nil
                     }
                     if let text {
-                        do { for e in try self.wire.events(from: text) { self.onEvent?(e) } }
+                        do {
+                            for e in try self.wire.events(from: text) {
+                                if e == .ready { self.accepted = true }
+                                self.onEvent?(e)
+                            }
+                        }
                         catch { NSLog("JARVIS: unreadable Gemini message: \(text.prefix(200))") }
                     }
                     self.receive(t)
                 case .failure(let error):
-                    self.fail(Self.describe(error))
+                    await self.failed(t, error)
                 }
             }
+        }
+    }
+
+    /// The connection broke. Gemini's own reason (its close message, or an HTTP refusal) is far more
+    /// useful than the socket error macOS reports, and can arrive a moment after it: wait for it.
+    private func failed(_ t: URLSessionWebSocketTask, _ error: Error) async {
+        try? await Task.sleep(for: .milliseconds(400))
+        guard t === task else { return }
+        let code = t.closeCode == .invalid ? nil : t.closeCode.rawValue
+        let reason = t.closeReason.flatMap { String(data: $0, encoding: .utf8) }
+        let http = (t.response as? HTTPURLResponse)?.statusCode
+        let status = http == 101 ? nil : http
+        Log.info("voice", "connection ended: close \(code.map(String.init) ?? "none"), reason \"\(reason ?? "")\", HTTP \(http.map(String.init) ?? "none"), \(accepted ? "after" : "before") setup was accepted; \((error as NSError).domain) \((error as NSError).code)")
+        if code == nil, (reason ?? "").isEmpty, status == nil {
+            fail(Self.describe(error))
+        } else {
+            fail(Live.explain(closeCode: code, reason: reason, httpStatus: status))
         }
     }
 
@@ -92,22 +119,17 @@ final class LiveClient: NSObject, URLSessionWebSocketDelegate {
     nonisolated func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
                                 didCloseWith code: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         let why = reason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        let http = (webSocketTask.response as? HTTPURLResponse)?.statusCode
         Task { @MainActor in
             guard webSocketTask === self.task else { return }
             self.task = nil
             self.session = nil
-            // a normal close (the connection's lifetime ended, or Gemini's goAway) isn't a problem
-            let normal = code == .normalClosure || code == .goingAway
-            self.onClosed?(normal ? nil : Self.closeReason(code.rawValue, why))
+            Log.info("voice", "closed by Gemini: code \(code.rawValue), reason \"\(why)\", \(self.accepted ? "after" : "before") setup was accepted")
+            // a normal close after a conversation (the connection's lifetime ended, or Gemini's goAway)
+            // isn't a problem; any close before Gemini accepted the setup is
+            let normal = (code == .normalClosure || code == .goingAway) && self.accepted
+            self.onClosed?(normal ? nil : Live.explain(closeCode: code.rawValue, reason: why, httpStatus: http == 101 ? nil : http))
         }
-    }
-
-    static func closeReason(_ code: Int, _ why: String) -> String {
-        let w = why.lowercased()
-        if w.contains("api key") || w.contains("api_key") { return "Gemini didn't accept the key." }
-        if w.contains("quota") || w.contains("rate") || w.contains("resource_exhausted") { return "Gemini's free allowance is used up for now." }
-        if w.isEmpty { return "The voice disconnected (code \(code))." }
-        return "The voice disconnected: \(why.prefix(120))"
     }
 
     static func describe(_ error: Error) -> String {

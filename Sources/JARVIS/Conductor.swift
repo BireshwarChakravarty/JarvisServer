@@ -263,7 +263,7 @@ final class Conductor {
             }
             let setup = Live.Setup(voice: settings.voice, languageCode: "en-GB",
                                    instruction: settings.character.voice(now: Date()),
-                                   tools: [Conversation.doTask], resumeHandle: resume)
+                                   tools: [Conversation.doTask], resumeHandle: resume, options: settings.voiceOptions)
             live.connect(key: key, setup: setup)
         case .disconnectLive:
             live.disconnect()
