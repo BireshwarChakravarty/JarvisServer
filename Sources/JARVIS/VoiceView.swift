@@ -64,7 +64,14 @@ struct VoicePicker: View {
                     .font(t.body(13)).foregroundStyle(t.c(\.dim))
             case .downloading(let p):
                 VStack(alignment: .leading, spacing: 6) {
-                    ProgressView(value: p).tint(t.c(\.him))
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(t.c(\.hairline))
+                            Capsule().fill(t.c(\.him)).frame(width: max(6, g.size.width * p))
+                        }
+                    }
+                    .frame(height: 6)
+                    .animation(.easeOut(duration: Design.Motion.quick), value: p)
                     Text(t.label("Downloading his voice · \(Int(p * 100))%")).font(t.mono(11)).tracking(t.labelTracking).foregroundStyle(t.c(\.dim))
                 }
             case .failed(let why):
