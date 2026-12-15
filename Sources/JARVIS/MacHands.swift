@@ -276,14 +276,14 @@ final class MacHands {
         guard let p = attr(e, "AXPosition"), let s = attr(e, "AXSize"),
               CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
         var point = CGPoint.zero, size = CGSize.zero
-        guard AXValueGetValue(unsafeBitCast(p, to: AXValue.self), .cgPoint, &point),
-              AXValueGetValue(unsafeBitCast(s, to: AXValue.self), .cgSize, &size), size.width > 0, size.height > 0 else { return nil }
+        guard AXValueGetValue(unsafeDowncast(p, to: AXValue.self), .cgPoint, &point),
+              AXValueGetValue(unsafeDowncast(s, to: AXValue.self), .cgSize, &size), size.width > 0, size.height > 0 else { return nil }
         return CGRect(origin: point, size: size)
     }
 
     private static func element(_ v: CFTypeRef?) -> AXUIElement? {
         guard let v, CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
-        return unsafeBitCast(v, to: AXUIElement.self)
+        return unsafeDowncast(v, to: AXUIElement.self)
     }
 
     private func look(app name: String?) -> MCP.Reply {
