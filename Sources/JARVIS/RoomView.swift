@@ -198,10 +198,15 @@ struct Clock: View {
         let t = look.theme
         TimelineView(.everyMinute) { ctx in
             VStack(alignment: .leading, spacing: 4) {
-                Text(ctx.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-                    .font(t.display(52))
-                    .monospacedDigit()
-                    .foregroundStyle(t.c(\.text))
+                // hours and minutes with digits of even width; the colon set apart (some display
+                // faces swap in a different colon with tabular figures)
+                HStack(spacing: 2) {
+                    Text(Self.part(ctx.date, "HH")).monospacedDigit()
+                    Text(":").padding(.bottom, 4)
+                    Text(Self.part(ctx.date, "mm")).monospacedDigit()
+                }
+                .font(t.display(52))
+                .foregroundStyle(t.c(\.text))
                 Text(t.label(ctx.date.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "en_GB")))))
                     .font(t.mono(12)).tracking(t.labelTracking)
                     .foregroundStyle(t.c(\.dim))
@@ -212,6 +217,13 @@ struct Clock: View {
             }
             .environment(\.locale, Locale(identifier: "en_GB"))
         }
+    }
+
+    static func part(_ d: Date, _ format: String) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = format
+        return f.string(from: d)
     }
 
     static func greeting(_ d: Date, _ address: String) -> String {
