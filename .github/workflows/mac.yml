@@ -48,12 +48,18 @@ jobs:
         run: |
           export JARVIS_SIGNING_DIR="$RUNNER_TEMP/signing"
           L="$RUNNER_TEMP/local"; mkdir -p "$L"
-          sign() { rm -rf "$L/JARVIS.app"; cp -R dist/JARVIS.app "$L/"; scripts/install.sh --sign "$L/JARVIS.app"; codesign -dr - "$L/JARVIS.app" 2>&1 | grep designated; }
-          first=$(sign); echo "first install: $first"
-          second=$(sign); echo "after an update: $second"
-          echo "$first" | grep -q 'certificate' && ! echo "$first" | grep -q cdhash
-          [ "$first" = "$second" ]
-          ! security list-keychains -d user | grep -q jarvis-signing
+          sign() {
+            rm -rf "$L/JARVIS.app"; cp -R dist/JARVIS.app "$L/"
+            scripts/install.sh --sign "$L/JARVIS.app" >&2 || return 1
+            codesign -dr - "$L/JARVIS.app" 2>&1 | grep designated
+          }
+          first=$(sign) || { echo "::error::the installer couldn't sign with the Mac's own identity"; exit 1; }
+          echo "first install: $first"
+          second=$(sign) || { echo "::error::signing an update failed"; exit 1; }
+          echo "after an update: $second"
+          case "$first" in *cdhash*|"") echo "::error::still the build's own signature"; exit 1;; esac
+          if [ "$first" != "$second" ]; then echo "::error::an update would lose the permissions"; exit 1; fi
+          if security list-keychains -d user | grep -q jarvis-signing; then echo "::error::the signing keychain is in the search list"; exit 1; fi
           "$L/JARVIS.app/Contents/MacOS/JARVIS" --selftest "$RUNNER_TEMP/selftest-signed" | tail -3
       - name: Claude Code accepts how JARVIS starts it
         timeout-minutes: 8

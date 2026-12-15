@@ -31,14 +31,16 @@ keyUsage=critical,digitalSignature
 extendedKeyUsage=critical,codeSigning
 CFG
   openssl req -x509 -newkey rsa:2048 -nodes -days 7300 -config "$t/cfg" -keyout "$t/key.pem" -out "$t/cert.pem" 2>/dev/null
-  openssl pkcs12 -export -inkey "$t/key.pem" -in "$t/cert.pem" -name "$SIGN_NAME" -out "$t/id.p12" -passout "pass:$pw" 2>/dev/null
+  # the older packing macOS's keychain tool reads (newer openssl defaults it can't)
+  openssl pkcs12 -export -inkey "$t/key.pem" -in "$t/cert.pem" -name "$SIGN_NAME" -out "$t/id.p12" -passout "pass:$pw" \
+    -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 2>/dev/null || { rm -rf "$t"; return 1; }
   before="$(security list-keychains -d user)"
   security create-keychain -p "$pw" "$kc"
   # keep it out of the keychains apps search (it's only for signing JARVIS)
   echo "$before" | sed -e 's/^ *"//' -e 's/"$//' | tr '\n' '\0' | xargs -0 security list-keychains -d user -s
   security set-keychain-settings "$kc"
   security unlock-keychain -p "$pw" "$kc"
-  security import "$t/id.p12" -k "$kc" -P "$pw" -T /usr/bin/codesign >/dev/null
+  security import "$t/id.p12" -k "$kc" -P "$pw" -T /usr/bin/codesign >/dev/null || { rm -rf "$t"; return 1; }
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc" >/dev/null
   rm -rf "$t"
 }
@@ -50,11 +52,15 @@ sign_locally() {
   mkdir -p "$SIGN_DIR"; chmod 700 "$SIGN_DIR"
   if [ ! -f "$kc" ] || [ ! -f "$pwf" ]; then
     rm -f "$kc" "$pwf"
-    make_identity "$kc" "$pwf" || return 1
+    make_identity "$kc" "$pwf" || { security delete-keychain "$kc" 2>/dev/null; rm -f "$kc" "$pwf"; return 1; }
   fi
   security unlock-keychain -p "$(cat "$pwf")" "$kc" || return 1
-  hash="$(security find-certificate -c "$SIGN_NAME" -Z "$kc" | awk '/SHA-1/{print $NF; exit}')"
-  [ -n "$hash" ] || return 1
+  hash="$(security find-certificate -c "$SIGN_NAME" -Z "$kc" 2>/dev/null | awk '/SHA-1/{print $NF; exit}')"
+  if [ -z "$hash" ]; then
+    # a half-made identity: remove it so the next install starts clean
+    security delete-keychain "$kc" 2>/dev/null; rm -f "$kc" "$pwf"
+    return 1
+  fi
   codesign --force --sign "$hash" --keychain "$kc" --timestamp=none "$app" 2>&1 || return 1
   codesign --verify "$app"
 }
