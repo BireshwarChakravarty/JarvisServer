@@ -13,6 +13,7 @@ struct Instruments: View {
     let history: [Float]
     let working: Int
     let size: CGFloat
+    @Environment(Appearance.self) private var look
 
     var body: some View {
         TimelineView(.animation) { ctx in
@@ -31,11 +32,8 @@ struct Instruments: View {
 
     private var voiceColor: Color {
         switch phase {
-        case .listening: Color(Design.you)
-        case .speaking: Color(Design.him)
-        case .thinking: Color(Design.work)
-        case .problem: Color(Design.problem)
-        default: Color(Design.dim)
+        case .standby, .off: look.theme.c(\.dim)
+        default: look.theme.color(of: phase)
         }
     }
 
@@ -54,21 +52,38 @@ struct Instruments: View {
             path.move(to: CGPoint(x: c.x + dx * inner, y: c.y + dy * inner))
             path.addLine(to: CGPoint(x: c.x + dx * (inner + len), y: c.y + dy * (inner + len)))
         }
-        g.stroke(path, with: .color(voiceColor.opacity(live ? 0.85 : 0.35)), lineWidth: 1)
+        if look.theme.light == .dots {
+            // LED style: each mark is a column of dots
+            var dots = Path()
+            for i in stride(from: 0, to: n, by: 2) {
+                let idx = history.count - 1 - i * history.count / n
+                let v = idx >= 0 && idx < history.count ? CGFloat(history[idx]) : 0
+                let a = -Double.pi / 2 + Double(i) / Double(n) * 2 * .pi
+                let count = 1 + Int((live ? v : v * 0.25) * 5)
+                for k in 0..<count {
+                    let r = inner + CGFloat(k) * 4
+                    let p = CGPoint(x: c.x + CGFloat(cos(a)) * r, y: c.y + CGFloat(sin(a)) * r)
+                    dots.addEllipse(in: CGRect(x: p.x - 1, y: p.y - 1, width: 2, height: 2))
+                }
+            }
+            g.fill(dots, with: .color(voiceColor.opacity(live ? 0.9 : 0.35)))
+        } else {
+            g.stroke(path, with: .color(voiceColor.opacity(live ? 0.85 : 0.35)), lineWidth: 1)
+        }
     }
 
     private func workRing(_ g: GraphicsContext, _ c: CGPoint, _ R: CGFloat, _ t: Double) {
         let r = R * 1.44
         var track = Path()
         track.addArc(center: c, radius: r, startAngle: .zero, endAngle: .degrees(360), clockwise: false)
-        g.stroke(track, with: .color(Color(Design.hairline)), lineWidth: 1)
+        g.stroke(track, with: .color(look.theme.c(\.hairline)), lineWidth: 1)
         guard working > 0 else { return }
         // one sweeping segment per job, turning steadily while he works
         for j in 0..<min(working, 3) {
             let start = Angle.radians(t * 1.6 + Double(j) * 2 * .pi / Double(min(working, 3)))
             var arc = Path()
             arc.addArc(center: c, radius: r, startAngle: start, endAngle: start + .degrees(56), clockwise: false)
-            g.stroke(arc, with: .color(Color(Design.work)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            g.stroke(arc, with: .color(look.theme.c(\.work)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
             let head = CGPoint(x: c.x + r * CGFloat(cos(start.radians + 56 * .pi / 180)),
                                y: c.y + r * CGFloat(sin(start.radians + 56 * .pi / 180)))
             g.fill(Path(ellipseIn: CGRect(x: head.x - 2.5, y: head.y - 2.5, width: 5, height: 5)), with: .color(.white))
@@ -84,7 +99,7 @@ struct Instruments: View {
             ticks.move(to: CGPoint(x: c.x + CGFloat(cos(a)) * r, y: c.y + CGFloat(sin(a)) * r))
             ticks.addLine(to: CGPoint(x: c.x + CGFloat(cos(a)) * (r + l), y: c.y + CGFloat(sin(a)) * (r + l)))
         }
-        g.stroke(ticks, with: .color(Color(Design.dim).opacity(0.45)), lineWidth: 1)
+        g.stroke(ticks, with: .color(look.theme.c(\.dim).opacity(0.45)), lineWidth: 1)
     }
 }
 #endif

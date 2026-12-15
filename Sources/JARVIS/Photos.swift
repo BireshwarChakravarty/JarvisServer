@@ -34,25 +34,39 @@ enum Photos {
         ]
     }()
 
-    static func take(window: NSWindow, conductor: Conductor, screen: Screen, setup: SetupModel, into folder: URL) async {
+    static func take(window: NSWindow, conductor: Conductor, screen: Screen, setup: SetupModel,
+                     appearance: Appearance, into folder: URL) async {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var failed = 0
-        for m in moments {
-            conductor.preview(m.phase, heard: m.heard, said: m.said, jobs: m.jobs, level: m.level)
+        func shoot(_ name: String) async {
             try? await Task.sleep(for: .seconds(1.6))           // let colours and words settle
             if let img = await capture(window) {
-                SelfTest.save(img, folder.appendingPathComponent("window-\(m.name).png"))
-                print("photographed \(m.name) (\(img.width)×\(img.height))")
+                SelfTest.save(img, folder.appendingPathComponent("\(name).png"))
+                print("photographed \(name) (\(img.width)×\(img.height))")
             } else {
                 failed += 1
-                print("FAIL could not photograph \(m.name)")
+                print("FAIL could not photograph \(name)")
             }
+        }
+        // every look, in the moments that show it best
+        for theme in Theme.all {
+            appearance.theme = theme
+            for m in moments where ["standby", "listening", "thinking", "speaking"].contains(m.name) {
+                conductor.preview(m.phase, heard: m.heard, said: m.said, jobs: m.jobs, level: m.level)
+                await shoot("window-\(theme.id.rawValue)-\(m.name)")
+            }
+        }
+        appearance.theme = .arc
+        for m in moments where ["off", "problem"].contains(m.name) {
+            conductor.preview(m.phase, heard: m.heard, said: m.said, jobs: m.jobs, level: m.level)
+            await shoot("window-arc-\(m.name)")
         }
         // first-run setup, each step as it looks part-way through
         screen.setup = setup
         let steps: [(String, SetupModel.Step, () -> Void)] = [
             ("welcome", .welcome, {}),
             ("you", .you, { setup.settings.city = "London" }),
+            ("look", .look, {}),
             ("hearing", .hearing, { setup.hearing = .ok("He can hear you, and won't hear himself.") }),
             ("voice", .voice, { setup.voice = .ok("Connected, and he said hello.") }),
             ("brain", .brain, { setup.brain = .failed("Claude Code isn't signed in. Open Terminal, run claude, type /login, then check again.") }),
@@ -61,15 +75,15 @@ enum Photos {
         for (name, step, prepare) in steps {
             setup.step = step
             prepare()
-            try? await Task.sleep(for: .seconds(1.2))
-            if let img = await capture(window) {
-                SelfTest.save(img, folder.appendingPathComponent("setup-\(name).png"))
-                print("photographed setup \(name)")
-            } else {
-                failed += 1
-                print("FAIL could not photograph setup \(name)")
-            }
+            await shoot("setup-\(name)")
         }
+        // the look step in the other looks too
+        setup.step = .look
+        for theme in Theme.all where theme.id != .arc {
+            appearance.theme = theme
+            await shoot("setup-look-\(theme.id.rawValue)")
+        }
+        appearance.theme = .arc
         exit(failed == 0 ? 0 : 1)
     }
 

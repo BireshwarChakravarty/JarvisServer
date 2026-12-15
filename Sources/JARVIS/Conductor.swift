@@ -221,6 +221,9 @@ final class Conductor {
 
     func ask(_ text: String) { input(.typed(text)) }
 
+    /// Stop: he stops talking at once.
+    func hush() { input(.hush) }
+
     func setMuted(_ on: Bool) {
         settings.muted = on
         input(.mute(on))
@@ -363,6 +366,7 @@ final class Conductor {
             }
         case .brainFailed(let id, let why): Log.info("brain", "\(id) failed: \(why)")
         case .playbackDrained, .tick: break
+        case .hush: Log.info("voice", "stopped by you")
         case .mute(let on): Log.info("mic", on ? "off" : "on")
         }
     }

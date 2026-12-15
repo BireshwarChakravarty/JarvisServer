@@ -60,6 +60,14 @@ import Testing
         #expect(c.phase == .listening)
     }
 
+    @Test mutating func stopSilencesHimAndHeListens() {
+        wake()
+        _ = go(.live(.audio(Data([1]))))
+        #expect(go(.hush) == [.stopPlayback])
+        #expect(c.phase == .listening)
+        #expect(go(.hush) == [])                       // nothing to stop
+    }
+
     @Test mutating func aQuietSpellEndsTheConversationAndClosesTheMicrophone() {
         wake()
         _ = go(.live(.audio(Data([1]))))

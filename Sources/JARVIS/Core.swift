@@ -16,15 +16,18 @@ final class CoreRenderer: @unchecked Sendable {
         var energy: Float          // 0 calm … 1 vivid
         var swirl: Float           // how fast the light moves
 
-        static func of(_ phase: Phase) -> Look {
+        static func of(_ phase: Phase, _ theme: Theme) -> Look {
             func c(_ x: Design.RGB) -> SIMD3<Float> { SIMD3(Float(x.r), Float(x.g), Float(x.b)) }
+            let col = c(theme.color(phase))
+            // the filaments: the light's colour lifted towards white, so they read as brighter light
+            let accent = theme.light == .dots ? col : col + (SIMD3<Float>(1, 1, 1) - col) * 0.45
             switch phase {
-            case .standby: return Look(color: c(Design.him), accent: SIMD3(0.35, 0.55, 1.0), energy: 0.45, swirl: 0.35)
-            case .listening: return Look(color: c(Design.you), accent: SIMD3(1.0, 0.85, 0.6), energy: 0.8, swirl: 0.6)
-            case .thinking: return Look(color: c(Design.work), accent: SIMD3(0.55, 0.45, 1.0), energy: 0.7, swirl: 1.6)
-            case .speaking: return Look(color: c(Design.him), accent: SIMD3(0.85, 1.0, 1.0), energy: 0.95, swirl: 0.8)
-            case .off: return Look(color: SIMD3(0.45, 0.5, 0.55), accent: SIMD3(0.3, 0.33, 0.36), energy: 0.12, swirl: 0.08)
-            case .problem: return Look(color: c(Design.problem), accent: SIMD3(1.0, 0.45, 0.35), energy: 0.6, swirl: 0.5)
+            case .standby: return Look(color: col, accent: accent, energy: 0.45, swirl: 0.35)
+            case .listening: return Look(color: col, accent: accent, energy: 0.8, swirl: 0.6)
+            case .thinking: return Look(color: col, accent: accent, energy: 0.7, swirl: 1.6)
+            case .speaking: return Look(color: col, accent: accent, energy: 0.95, swirl: 0.8)
+            case .off: return Look(color: col * 0.7, accent: col * 0.5, energy: 0.12, swirl: 0.08)
+            case .problem: return Look(color: col, accent: accent, energy: 0.6, swirl: 0.5)
             }
         }
     }
@@ -38,14 +41,16 @@ final class CoreRenderer: @unchecked Sendable {
         var energy: Float
         var swirl: Float
         var phaseTime: Float
-        var pad: Float = 0
+        var style: Float = 0           // 0: plasma, 1: LED dots
     }
 
     let device: MTLDevice
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
-    private var look = Look.of(.standby)
-    private var target = Look.of(.standby)
+    private var theme = Theme.arc
+    private var phase = Phase.standby
+    private var look = Look.of(.standby, .arc)
+    private var target = Look.of(.standby, .arc)
     private var level: Float = 0
     private var levelTarget: Float = 0
     private var flow: Float = 0               // accumulated swirl, so speed changes never jump
@@ -77,7 +82,8 @@ final class CoreRenderer: @unchecked Sendable {
         }
     }
 
-    func set(phase: Phase) { lock.withLock { target = .of(phase) } }
+    func set(phase: Phase) { lock.withLock { self.phase = phase; target = .of(phase, theme) } }
+    func set(theme: Theme) { lock.withLock { self.theme = theme; target = .of(phase, theme) } }
     func set(level: Float) { lock.withLock { levelTarget = max(0, min(1, level)) } }
 
     /// Moves the look toward its target: colour over most of a second, sound almost at once.
@@ -99,7 +105,7 @@ final class CoreRenderer: @unchecked Sendable {
     private func uniforms(_ size: CGSize, time: Float) -> Uniforms {
         Uniforms(size: SIMD2(Float(size.width), Float(size.height)), time: time, level: level,
                  color: SIMD4(look.color, 1), accent: SIMD4(look.accent, 1),
-                 energy: look.energy, swirl: look.swirl, phaseTime: flow)
+                 energy: look.energy, swirl: look.swirl, phaseTime: flow, style: theme.light == .dots ? 1 : 0)
     }
 
     /// Draws the next frame into a Metal layer. Called on the light's own thread; waiting for the
@@ -126,11 +132,12 @@ final class CoreRenderer: @unchecked Sendable {
     }
 
     /// Draws one frame off screen (for checks and photographs): the light as it looks in `phase`.
-    func image(_ phase: Phase, size: Int, level: Float = 0.5, time: Float = 3) -> CGImage? {
+    func image(_ phase: Phase, theme: Theme = .arc, size: Int, level: Float = 0.5, time: Float = 3) -> CGImage? {
         lock.lock(); defer { lock.unlock() }
-        let saved = (look, target, self.level)
-        defer { (look, target, self.level) = saved }
-        look = .of(phase); target = look; self.level = level
+        let saved = (look, target, self.level, self.theme)
+        defer { (look, target, self.level, self.theme) = saved }
+        self.theme = theme
+        look = .of(phase, theme); target = look; self.level = level
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: size, height: size, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
         d.storageMode = .shared
@@ -138,7 +145,7 @@ final class CoreRenderer: @unchecked Sendable {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = tex
         pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: Design.ink.r, green: Design.ink.g, blue: Design.ink.b, alpha: 1)
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: theme.ink.r, green: theme.ink.g, blue: theme.ink.b, alpha: 1)
         pass.colorAttachments[0].storeAction = .store
         guard let enc = buf.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         var u = uniforms(CGSize(width: size, height: size), time: time)
@@ -163,7 +170,7 @@ final class CoreRenderer: @unchecked Sendable {
     using namespace metal;
 
     struct VOut { float4 pos [[position]]; float2 p; };
-    struct U { float2 size; float time; float level; float4 color; float4 accent; float energy; float swirl; float flow; float pad; };
+    struct U { float2 size; float time; float level; float4 color; float4 accent; float energy; float swirl; float flow; float style; };
 
     vertex VOut coreVertex(uint id [[vertex_id]]) {
         float2 v[3] = { float2(-1, -1), float2(3, -1), float2(-1, 3) };
@@ -185,9 +192,8 @@ final class CoreRenderer: @unchecked Sendable {
     }
     float3 rotY(float3 p, float a) { float c = cos(a), s = sin(a); return float3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z); }
 
-    fragment float4 coreFragment(VOut in [[stage_in]], constant U& u [[buffer(0)]]) {
+    float4 shade(float2 p, constant U& u) {
         float m = min(u.size.x, u.size.y);
-        float2 p = in.p * u.size / m;                       // square units, centred
         // the sphere fills 36% of the view's half-width, leaving room for its glow to fade out
         float R = 0.36 * (1.0 + 0.03 * u.level + 0.01 * sin(u.time * 1.3));
         float r = length(p);
@@ -233,6 +239,31 @@ final class CoreRenderer: @unchecked Sendable {
         float3 outc = inside * cover + glow * (1.0 - cover);
         float outa = cover + (1.0 - cover) * clamp(max(max(glow.r, glow.g), glow.b), 0.0, 1.0);
         return float4(min(outc, float3(1.0)), outa);
+    }
+
+    // Dot Matrix: the same light seen through an LED panel, a grid of round dots that grow and
+    // brighten with it, and faint unlit dots around them.
+    fragment float4 coreFragment(VOut in [[stage_in]], constant U& u [[buffer(0)]]) {
+        float m = min(u.size.x, u.size.y);
+        float2 p = in.p * u.size / m;                       // square units, centred
+        if (u.style < 0.5) { return shade(p, u); }
+        float cell = 0.026;
+        float2 c = (floor(p / cell) + 0.5) * cell;
+        float4 s = shade(c, u);
+        float lum = clamp(max(max(s.r, s.g), s.b), 0.0, 1.0);
+        float d = length(p - c);
+        float px = 2.0 / m;
+        float r = cell * (0.16 + 0.28 * sqrt(lum));
+        float dotMask = smoothstep(r + px, r - px, d);
+        float on = clamp(lum * 1.4, 0.0, 1.0);
+        float3 led = mix(u.color.rgb, float3(1.0), 0.2 * lum);
+        float3 rgb = led * on * dotMask;
+        float a = dotMask * on;
+        float panel = smoothstep(0.46, 0.40, length(p));
+        float unlit = smoothstep(cell * 0.16 + px, cell * 0.16 - px, d) * 0.08 * panel;
+        rgb += float3(unlit);
+        a = max(a, unlit);
+        return float4(min(rgb, float3(1.0)), clamp(a, 0.0, 1.0));
     }
     """
 }

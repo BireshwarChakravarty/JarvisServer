@@ -14,6 +14,7 @@ enum SelfTest {
     static func run(into folder: URL) -> Never {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         print("JARVIS self-test on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        fonts()
         light(folder)
         print("Self-test: \(passed) passed, \(failed) failed")
         exit(failed == 0 ? 0 : 1)
@@ -22,6 +23,14 @@ enum SelfTest {
     static func check(_ name: String, _ ok: Bool, _ detail: String) {
         if ok { passed += 1 } else { failed += 1 }
         print("[\(ok ? "PASS" : "FAIL")] \(name): \(detail)")
+    }
+
+    /// Every theme's bundled fonts load.
+    static func fonts() {
+        Fonts.register()
+        let names = Set(Theme.all.flatMap { [$0.fonts.display, $0.fonts.text, $0.fonts.textMedium, $0.fonts.textBold, $0.fonts.mono] })
+        let missing = names.filter { !Fonts.available($0) }.sorted()
+        check("fonts", missing.isEmpty, missing.isEmpty ? "all \(names.count) bundled fonts load" : "missing: \(missing.joined(separator: ", "))")
     }
 
     /// His light renders in every state, is actually lit, and each state looks different.
@@ -39,6 +48,13 @@ enum SelfTest {
             let lit = name == "off" ? s.centre > 0.15 : s.centre > 0.45
             check("light \(name)", lit && s.corner < 0.12,
                   String(format: "centre %.2f, corner %.2f, %@ on %@", s.centre, s.corner, "\(r.device.name)", "Metal"))
+        }
+        for theme in Theme.all where theme.id != .arc {
+            guard let img = r.image(.speaking, theme: theme, size: 512) else { check("light \(theme.name)", false, "no image"); continue }
+            save(img, folder.appendingPathComponent("core-\(theme.id.rawValue)-speaking.png"))
+            let st = stats(img)
+            let lit = theme.light == .dots ? st.centre > 0.15 : st.centre > 0.4
+            check("light \(theme.name)", lit && st.corner < 0.12, String(format: "centre %.2f, corner %.2f", st.centre, st.corner))
         }
         if let a = hues["standby"], let b = hues["listening"], let c = hues["thinking"] {
             // listening is warm (you), thinking leans violet, standby is cool: they must differ visibly

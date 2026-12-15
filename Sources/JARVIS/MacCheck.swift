@@ -131,6 +131,7 @@ final class MacCheck {
 /// The check's results, in Settings.
 struct MacCheckView: View {
     var check: MacCheck
+    @Environment(Appearance.self) private var look
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -138,7 +139,7 @@ struct MacCheckView: View {
                 Button(check.running ? "Checking…" : "Check this Mac") { Task { await check.run() } }
                     .disabled(check.running)
                 if let p = check.prompt {
-                    Text(p).font(.callout.weight(.semibold)).foregroundStyle(Color(Design.you))
+                    Text(p).font(.callout.weight(.semibold)).foregroundStyle(look.theme.c(\.you))
                 }
             }
             ForEach(check.lines) { l in
@@ -157,9 +158,9 @@ struct MacCheckView: View {
         switch r {
         case .waiting: Image(systemName: "circle").foregroundStyle(.secondary)
         case .running: ProgressView().controlSize(.mini)
-        case .passed: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(Design.him))
-        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(Color(Design.problem))
-        case .info: Image(systemName: "info.circle.fill").foregroundStyle(Color(Design.you))
+        case .passed: Image(systemName: "checkmark.circle.fill").foregroundStyle(look.theme.c(\.him))
+        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(look.theme.c(\.problem))
+        case .info: Image(systemName: "info.circle.fill").foregroundStyle(look.theme.c(\.you))
         }
     }
 }

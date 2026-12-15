@@ -183,3 +183,34 @@ import Testing
     }
 }
 
+
+@Suite struct Themes {
+    func luminance(_ c: Design.RGB) -> Double {
+        func ch(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b)
+    }
+    func contrast(_ a: Design.RGB, _ b: Design.RGB) -> Double {
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+
+    @Test func everyThemeIsDarkAndReadable() {
+        for t in Theme.all {
+            #expect(luminance(t.ink) < 0.02, "\(t.name) room isn't dark")
+            #expect(contrast(t.text, t.ink) >= 12, "\(t.name) text contrast")
+            #expect(contrast(t.dim, t.ink) >= 4.5, "\(t.name) secondary text contrast")
+            for c in [t.him, t.you, t.work, t.problem] { #expect(contrast(c, t.ink) >= 4.5, "\(t.name) accent contrast") }
+            #expect(contrast(t.text, t.surface) >= 10, "\(t.name) text on surfaces")
+        }
+    }
+
+    @Test func youAndHimAreTellApart() {
+        for t in Theme.all { #expect(t.you != t.him, "\(t.name): you and him share a colour") }
+    }
+
+    @Test func eachThemeHasItsOwnFonts() {
+        #expect(Set(Theme.all.map(\.fonts.display)).count == Theme.all.count)
+        #expect(Theme.of(.dotMatrix).light == .dots)
+        #expect(Theme.of(.arc).color(.listening) == Theme.arc.you)
+    }
+}

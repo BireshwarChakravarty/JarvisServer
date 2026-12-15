@@ -48,6 +48,8 @@ public struct Conversation: Sendable {
         /// The speaker finished playing everything he said.
         case playbackDrained
         case mute(Bool)
+        /// You pressed Stop (or Esc twice): he stops talking at once and listens.
+        case hush
         case tick
     }
 
@@ -209,6 +211,14 @@ public struct Conversation: Sendable {
             } else if phase == .off {
                 phase = .standby
             }
+
+        case .hush:
+            guard phase == .speaking || playing else { break }
+            playing = false
+            turnDone = true
+            fx.append(.stopPlayback)
+            if offline { offline = false; phase = muted ? .off : .standby }
+            else { phase = .listening; lastActivity = now }
 
         case .tick:
             if offline, phase == .listening {

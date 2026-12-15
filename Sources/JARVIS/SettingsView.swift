@@ -32,6 +32,9 @@ struct SettingsView: View {
                     .font(.callout).foregroundStyle(.secondary)
                 TextField("His voice", text: $settings.voice)
             }
+            Section("His look") {
+                ThemePicker().padding(.vertical, 4)
+            }
             Section("You") {
                 TextField("He calls you", text: $settings.address)
                 TextField("Your city", text: $settings.city)
@@ -41,7 +44,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520)
+        .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
         .preferredColorScheme(.dark)
     }

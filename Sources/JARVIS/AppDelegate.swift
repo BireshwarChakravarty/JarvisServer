@@ -12,8 +12,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private lazy var conductor = Conductor(settings: settings)
     private lazy var check = MacCheck(conductor: conductor)
     private let screen = Screen()
+    private let appearance = Appearance()
+    private var island: Island?
+    private var islandTimer: Timer?
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        Fonts.register()
         mainMenu()
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -22,29 +26,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
         w.appearance = NSAppearance(named: .darkAqua)
-        w.backgroundColor = NSColor(Design.ink)
+        w.backgroundColor = NSColor(appearance.theme.ink)
         w.contentMinSize = NSSize(width: 820, height: 560)
         w.isReleasedWhenClosed = false
         w.delegate = self
         if !settings.onboarded { screen.setup = makeSetup() }
         let host = NSHostingView(rootView: Root(screen: screen, renderer: renderer, conductor: conductor,
-                                                openSettings: { [weak self] in self?.showSettings() }))
+                                                openSettings: { [weak self] in self?.showSettings() })
+                                            .environment(appearance))
         host.sizingOptions = []          // the window sets the size; the content never resizes the window
         w.contentView = host
         w.setFrameAutosaveName("JARVIS")
         if !w.setFrameUsingName("JARVIS") { w.center() }
         w.makeKeyAndOrderFront(nil)
         window = w
+        followTheme()
         NSApp.activate()
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--photos") {
             let folder = URL(fileURLWithPath: i + 1 < args.count ? args[i + 1] : NSTemporaryDirectory() + "jarvis-photos")
             screen.setup = nil
-            Task { await Photos.take(window: w, conductor: conductor, screen: screen, setup: makeSetup(), into: folder) }
+            Task { await Photos.take(window: w, conductor: conductor, screen: screen, setup: makeSetup(), appearance: appearance, into: folder) }
             return
         }
         // first run: setup starts listening when it asks for the microphone
         if settings.onboarded { Task { await conductor.start() } }
+        startIsland()
+    }
+
+    /// The island at the top of the screen, for when the window isn't in front.
+    private func startIsland() {
+        let i = Island(conductor: conductor, appearance: appearance)
+        i.mainWindowInFront = { [weak self] in
+            guard let w = self?.window else { return false }
+            return NSApp.isActive && w.isVisible && !w.isMiniaturized && w.occlusionState.contains(.visible)
+        }
+        i.openMain = { [weak self] in
+            NSApp.activate()
+            self?.window?.makeKeyAndOrderFront(nil)
+        }
+        island = i
+        islandTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { @Sendable [weak self] _ in
+            MainActor.assumeIsolated { if self?.screen.setup == nil { self?.island?.update() } }
+        }
+    }
+
+    /// The window's own background (seen while resizing) follows the theme.
+    private func followTheme() {
+        withObservationTracking { _ = appearance.theme } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.window?.backgroundColor = NSColor(self.appearance.theme.ink)
+                self.followTheme()
+            }
+        }
     }
 
     private func makeSetup() -> SetupModel {
@@ -68,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func showSettings() {
         if settingsWindow == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: settings, conductor: conductor, check: check)))
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: settings, conductor: conductor, check: check).environment(appearance)))
             w.title = "JARVIS Settings"
             w.styleMask = [.titled, .closable]
             w.appearance = NSAppearance(named: .darkAqua)
@@ -130,11 +165,4 @@ struct Root: View {
     }
 }
 
-extension Color {
-    init(_ c: Design.RGB) { self.init(.sRGB, red: c.r, green: c.g, blue: c.b) }
-}
-
-extension NSColor {
-    convenience init(_ c: Design.RGB) { self.init(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1) }
-}
 #endif
