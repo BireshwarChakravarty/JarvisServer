@@ -202,7 +202,16 @@ struct Clock: View {
                 // faces swap in a different colon with tabular figures)
                 HStack(spacing: 2) {
                     Text(Self.part(ctx.date, "HH")).monospacedDigit()
-                    Text(":").padding(.bottom, 4)
+                    if t.light == .dots {
+                        // Doto's own colon has a bar through it: two lit pixels instead
+                        VStack(spacing: 13) {
+                            Rectangle().frame(width: 6, height: 6)
+                            Rectangle().frame(width: 6, height: 6)
+                        }
+                        .padding(.horizontal, 5)
+                    } else {
+                        Text(":").padding(.bottom, 4)
+                    }
                     Text(Self.part(ctx.date, "mm")).monospacedDigit()
                 }
                 .font(t.display(52))
