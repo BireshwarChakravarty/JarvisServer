@@ -42,8 +42,9 @@ final class Kokoro: @unchecked Sendable {
             queue.async {
                 let dir = Model.folder.path
                 var config = SherpaOnnxOfflineTtsConfig()
-                let strings = [dir + "/model.int8.onnx", dir + "/voices.bin", dir + "/tokens.txt",
-                               dir + "/espeak-ng-data", dir + "/lexicon-gb-en.txt", "en-gb-x-rp", "cpu"].map { strdup($0) }
+                let paths: [String] = ["model.int8.onnx", "voices.bin", "tokens.txt", "espeak-ng-data", "lexicon-gb-en.txt"].map { "\(dir)/\($0)" }
+                let values: [String] = paths + ["en-gb-x-rp", "cpu"]
+                let strings: [UnsafeMutablePointer<CChar>?] = values.map { strdup($0) }
                 defer { strings.forEach { free($0) } }
                 config.model.kokoro.model = UnsafePointer(strings[0])
                 config.model.kokoro.voices = UnsafePointer(strings[1])
