@@ -81,20 +81,7 @@ struct InkView: View {
         ZStack(alignment: .topLeading) {
             Color.clear
             ForEach(ink.marks) { m in
-                let c = m.strong ? t.c(\.you) : t.c(\.him)
-                RoundedRectangle(cornerRadius: 7)
-                    .stroke(c.opacity(m.strong ? 0.95 : 0.6), lineWidth: m.strong ? 3 : 1.5)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(c.opacity(m.strong ? 0.16 : 0.06)))
-                    .shadow(color: c.opacity(0.7), radius: m.strong ? 10 : 4)
-                    .frame(width: max(m.rect.width + 6, 14), height: max(m.rect.height + 6, 14))
-                    .overlay(alignment: .topLeading) {
-                        Text(m.label)
-                            .font(t.mono(m.strong ? 12 : 10.5))
-                            .foregroundStyle(t.c(\.ink))
-                            .padding(.horizontal, 5).padding(.vertical, 1.5)
-                            .background(Capsule().fill(c))
-                            .offset(x: -6, y: -9)
-                    }
+                MarkView(mark: m, theme: t)
                     .offset(x: m.rect.minX - 3, y: m.rect.minY - 3)
                     .transition(.opacity)
             }
@@ -102,6 +89,35 @@ struct InkView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(.easeOut(duration: Design.Motion.quick), value: ink.marks)
         .preferredColorScheme(.dark)
+    }
+}
+
+/// One mark: a glowing outline where the control is, with its number.
+struct MarkView: View {
+    let mark: Ink.Mark
+    let theme: Theme
+
+    var body: some View {
+        let c: Color = mark.strong ? theme.c(\.you) : theme.c(\.him)
+        let w: CGFloat = max(mark.rect.width + 6, 14)
+        let h: CGFloat = max(mark.rect.height + 6, 14)
+        let shape = RoundedRectangle(cornerRadius: 7)
+        ZStack(alignment: .topLeading) {
+            shape.fill(c.opacity(mark.strong ? 0.16 : 0.06))
+            shape.stroke(c.opacity(mark.strong ? 0.95 : 0.6), lineWidth: mark.strong ? 3 : 1.5)
+            badge(c).offset(x: -6, y: -9)
+        }
+        .frame(width: w, height: h, alignment: .topLeading)
+        .shadow(color: c.opacity(0.7), radius: mark.strong ? 10 : 4)
+    }
+
+    private func badge(_ c: Color) -> some View {
+        Text(mark.label)
+            .font(theme.mono(mark.strong ? 12 : 10.5))
+            .foregroundStyle(theme.c(\.ink))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(Capsule().fill(c))
     }
 }
 #endif
