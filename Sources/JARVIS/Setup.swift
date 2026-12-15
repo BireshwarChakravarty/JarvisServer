@@ -4,11 +4,11 @@ import JarvisKit
 import Speech
 import SwiftUI
 
-/// First-run setup: six short steps, each one checked for real on this Mac before moving on.
+/// First-run setup: short steps, each one checked for real on this Mac before moving on.
 @MainActor
 @Observable
 final class SetupModel {
-    enum Step: Int, CaseIterable { case welcome, you, look, hearing, voice, brain, tryIt }
+    enum Step: Int, CaseIterable { case welcome, you, look, hearing, voice, brain, hands, tryIt }
     enum Status: Equatable { case idle, working, ok(String), failed(String) }
 
     var step: Step = .welcome
@@ -100,7 +100,8 @@ struct SetupView: View {
             VStack(spacing: 0) {
                 Dots(current: m.step.rawValue, count: SetupModel.Step.allCases.count).padding(.top, 34)
                 if let renderer {
-                    CoreView(renderer: renderer).frame(width: 220, height: 220).padding(.top, 6)
+                    let side: CGFloat = m.step == .hands ? 120 : 220      // the list of hands needs the room
+                    CoreView(renderer: renderer).frame(width: side, height: side).padding(.top, 6)
                 }
                 VStack(alignment: .leading, spacing: 14) { content }
                     .frame(maxWidth: 520, alignment: .leading)
@@ -155,9 +156,13 @@ struct SetupView: View {
             Title("My mind.")
             Prose("The real work (your calendar, mail, apps, the web) is done by Claude Code, on your own Claude plan. No API key, no extra bill.")
             StatusLine(status: m.brain, working: "Asking Claude Code…")
+        case .hands:
+            Title("My hands.")
+            Prose("What I may touch on this Mac. Allow what you'd like me to do; anything I send waits a few seconds on screen so you can cancel it.")
+            HandsAccessView()
         case .tryIt:
             Title("Say “Jarvis”.")
-            Prose("Just my name, from where you normally sit.")
+            Prose("Just my name, from where you normally sit. Or press ⌃Space any time to talk without it.")
             StatusLine(status: m.name, working: "Listening for you…")
         }
     }
@@ -169,7 +174,7 @@ struct SetupView: View {
             }
             Spacer()
             switch m.step {
-            case .welcome, .you, .look:
+            case .welcome, .you, .look, .hands:
                 Primary("Continue") { m.next() }
             case .hearing:
                 if case .ok = m.hearing { Primary("Continue") { m.next() } }

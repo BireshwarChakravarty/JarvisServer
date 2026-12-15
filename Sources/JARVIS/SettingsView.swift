@@ -39,6 +39,9 @@ struct SettingsView: View {
                 TextField("He calls you", text: $settings.address)
                 TextField("Your city", text: $settings.city)
             }
+            Section("His hands") {
+                HandsAccessView().padding(.vertical, 4)
+            }
             Section("This Mac") {
                 MacCheckView(check: check)
             }

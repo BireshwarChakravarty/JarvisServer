@@ -87,6 +87,7 @@ enum Photos {
             ("hearing", .hearing, { setup.hearing = .ok("He can hear you, and won't hear himself.") }),
             ("voice", .voice, { setup.voice = .ok("Connected, and he said hello.") }),
             ("brain", .brain, { setup.brain = .failed("Claude Code isn't signed in. Open Terminal, run claude, type /login, then check again.") }),
+            ("hands", .hands, {}),
             ("try", .tryIt, { setup.name = .working }),
         ]
         for (name, step, prepare) in steps {
