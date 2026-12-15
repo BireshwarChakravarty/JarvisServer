@@ -142,6 +142,48 @@ import Testing
         #expect(c.jobs.isEmpty)
     }
 
+    @Test mutating func quickHandsRunInTheAppAndAnswerAtOnce() throws {
+        wake()
+        let call = Live.ToolCall(id: "q1", name: "music", args: ["action": "pause"])
+        #expect(go(.live(.toolCall(call))) == [.handsCall(id: "q1", name: "music", args: ["action": "pause"])])
+        #expect(c.jobs.isEmpty)                         // no brain involved
+        #expect(go(.handsResult(id: "q1", reply: MCP.Reply("Done."))) ==
+                [.voice(.toolResult(id: "q1", name: "music", result: ["ok": true, "result": "Done."], scheduling: nil))])
+        _ = go(.live(.toolCall(.init(id: "q2", name: "weather", args: [:]))))
+        #expect(go(.handsResult(id: "q2", reply: .error("No city."))) ==
+                [.voice(.toolResult(id: "q2", name: "weather", result: ["ok": false, "error": "No city."], scheduling: nil))])
+    }
+
+    @Test func sendingIsNeverAQuickHand() {
+        let quick = Set(Conversation.quickTools.map(\.name))
+        #expect(quick.isDisjoint(with: Hands.tools.filter(\.confirm).map(\.name)))
+        #expect(quick.count == 8)
+        #expect(Conversation.voiceTools.first?.name == "do_task")
+        // Gemini's form: upper-case types
+        let music = Conversation.quickTools.first { $0.name == "music" }
+        #expect(music?.parameters["type"]?.string == "OBJECT")
+        #expect(music?.parameters["properties"]?["action"]?["type"]?.string == "STRING")
+        #expect(Conversation.quickTools.first { $0.name == "now" }?.parameters["required"] == nil)
+    }
+
+    @Test mutating func theShortcutOpensTheConversationWithoutHisName() {
+        #expect(go(.summon) == [.connectLive(resume: nil)])
+        #expect(c.phase == .listening)
+        #expect(go(.live(.ready)) == [.streamMic(true)])
+        // pressed again: the conversation ends
+        let fx = go(.summon)
+        #expect(fx.first == .streamMic(false))
+        #expect(fx.contains(.disconnectLive))
+        #expect(c.phase == .standby)
+    }
+
+    @Test mutating func theShortcutWhileHeSpeaksStopsHim() {
+        wake()
+        _ = go(.live(.audio(Data([1]))))
+        #expect(go(.summon) == [.stopPlayback])
+        #expect(c.phase == .listening)
+    }
+
     @Test mutating func cancelledJobsStop() {
         wake()
         _ = go(.live(.toolCall(.init(id: "c5", name: "do_task", args: ["request": "x"]))))
@@ -229,6 +271,13 @@ import Testing
         #expect(c.phase == .speaking)
         _ = go(.playbackDrained)
         #expect(c.phase == .standby)
+    }
+
+    @Test mutating func theShortcutWorksOfflineToo() {
+        #expect(go(.summon) == [])
+        #expect(c.phase == .listening)
+        _ = go(.heardOnMac("what time is it"))
+        #expect(go(.tick, after: 1.5) == [.startJob(id: "local-1", request: "what time is it")])
     }
 
     @Test mutating func typingWorksOffline() {

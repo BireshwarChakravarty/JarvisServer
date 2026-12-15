@@ -60,7 +60,7 @@ enum Checks {
         let instruction = settings.character.voice(now: Date())
             + "\n\nThis is the user's first time setting you up. When asked to say hello, greet them warmly in one short sentence, in character."
         client.connect(key: key, setup: Live.Setup(voice: settings.voice, languageCode: "en-GB", instruction: instruction,
-                                                   tools: [Conversation.doTask], options: options))
+                                                   tools: Conversation.voiceTools, options: options))
         let t = Date()
         while !state.ready, !state.closed, Date().timeIntervalSince(t) < 12 { try? await Task.sleep(for: .milliseconds(100)) }
         if state.ready { client.attempt = state; return (client, nil) }

@@ -38,9 +38,9 @@ enum Photos {
                      appearance: Appearance, into folder: URL) async {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var failed = 0
-        func shoot(_ name: String) async {
+        func shoot(_ name: String, _ w: NSWindow? = nil) async {
             try? await Task.sleep(for: .seconds(1.6))           // let colours and words settle
-            if let img = await capture(window) {
+            if let img = await capture(w ?? window) {
                 SelfTest.save(img, folder.appendingPathComponent("\(name).png"))
                 print("photographed \(name) (\(img.width)×\(img.height))")
             } else {
@@ -61,6 +61,23 @@ enum Photos {
             conductor.preview(m.phase, heard: m.heard, said: m.said, jobs: m.jobs, level: m.level)
             await shoot("window-arc-\(m.name)")
         }
+        // the countdown before something is sent
+        let thinking = moments[2]
+        conductor.preview(thinking.phase, heard: "Tell Sam I'm running ten minutes late.", said: "", jobs: thinking.jobs, level: 0)
+        conductor.hands.preview("Message to Sam", "“Running about ten minutes late, sorry. See you soon.”")
+        await shoot("window-arc-countdown")
+        // the island at the top of the screen, while he speaks and while something waits to be sent
+        let island = Island(conductor: conductor, appearance: appearance)
+        let speaking = moments[3]
+        conductor.hands.preview(nil)
+        conductor.preview(speaking.phase, heard: speaking.heard, said: speaking.said, jobs: speaking.jobs, level: speaking.level)
+        await shoot("island-arc-speaking", island.showForPhoto())
+        appearance.theme = Theme.of(.dotMatrix)
+        conductor.hands.preview("Message to Sam", "“Running about ten minutes late, sorry. See you soon.”")
+        await shoot("island-dots-countdown", island.showForPhoto())
+        conductor.hands.preview(nil)
+        island.hide()
+        appearance.theme = .arc
         // first-run setup, each step as it looks part-way through
         screen.setup = setup
         let steps: [(String, SetupModel.Step, () -> Void)] = [

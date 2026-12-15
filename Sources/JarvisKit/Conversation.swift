@@ -52,6 +52,10 @@ public struct Conversation: Sendable {
         case hush
         /// Something the Mac needs him to tell you unprompted (a timer has ended).
         case announce(String)
+        /// The keyboard shortcut: talk to him without saying his name; pressed again, it ends.
+        case summon
+        /// One of his quick hands finished (music, volume, timers…).
+        case handsResult(id: String, reply: MCP.Reply)
         case tick
     }
 
@@ -68,6 +72,8 @@ public struct Conversation: Sendable {
         case cancelJob(id: String)
         /// Offline: say this in the Mac's own voice.
         case speakLocally(String)
+        /// Run one of his quick hands in the app, now.
+        case handsCall(id: String, name: String, args: JSONValue)
     }
 
     /// The one tool the voice has: hand real work to the brain.
@@ -79,6 +85,15 @@ public struct Conversation: Sendable {
             "properties": ["request": ["type": "STRING", "description": "The complete job, in plain words."]],
             "required": ["request"],
         ])
+
+    /// Hands the voice uses itself, for things that should happen at once: no round trip through
+    /// the brain. Everything else (and anything that sends) goes through do_task.
+    public static let quickTools: [Live.Tool] = ["now", "music", "volume", "timer_start", "timers", "timer_cancel", "open", "weather"]
+        .compactMap { Hands.tool($0) }
+        .map { Live.Tool(name: $0.name, description: $0.description, parameters: Live.schema($0.schema), nonBlocking: false) }
+
+    /// Every tool the voice is given.
+    public static let voiceTools: [Live.Tool] = [doTask] + quickTools
 
     // MARK: State
 
@@ -237,6 +252,39 @@ public struct Conversation: Sendable {
             fx += open()
             fx += send(.text("(Not from the user; a note from this Mac: \(note) Tell them now, in a sentence.)"))
 
+        case .summon:
+            guard !muted else { break }
+            lastActivity = now
+            if phase == .speaking || playing {
+                playing = false
+                turnDone = true
+                fx.append(.stopPlayback)
+                if offline { offline = false; phase = .standby } else { phase = .listening }
+            } else if inConversation {
+                // pressed again: that's all for now
+                if offline { offline = false; dictated = "" }
+                if micOpen { micOpen = false; fx.append(.streamMic(false)); fx += send(.audioStreamEnd) }
+                phase = .standby
+                if !jobs.contains(where: { $0.status == .working }) { fx += close() }
+            } else if !voiceAvailable {
+                offline = true
+                dictated = ""
+                dictatedAt = now
+                heard = ""
+                said = ""
+                phase = .listening
+            } else {
+                heard = ""
+                said = ""
+                phase = .listening
+                fx += open()
+            }
+
+        case .handsResult(let id, let reply):
+            let name = toolNames[id] ?? "tool"
+            let result: JSONValue = reply.isError ? ["ok": false, "error": .string(reply.text)] : ["ok": true, "result": .string(reply.text)]
+            fx += send(.toolResult(id: id, name: name, result: result, scheduling: nil))
+
         case .tick:
             if offline, phase == .listening {
                 if !dictated.isEmpty, now - dictatedAt >= settleSeconds {
@@ -303,6 +351,8 @@ public struct Conversation: Sendable {
                 let id = call.id.isEmpty ? "job-\(jobCounter)" : call.id
                 jobs.append(Job(id: id, request: request))
                 fx.append(.startJob(id: id, request: request))
+            } else if Self.quickTools.contains(where: { $0.name == call.name }) {
+                fx.append(.handsCall(id: call.id, name: call.name, args: call.args))
             } else {
                 fx += send(.toolResult(id: call.id, name: call.name, result: ["ok": false, "error": "No such tool."], scheduling: nil))
             }

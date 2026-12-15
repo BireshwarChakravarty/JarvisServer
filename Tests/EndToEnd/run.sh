@@ -29,11 +29,35 @@ ls -la "$T/ask.wav" 2>/dev/null
 defaults write com.jarvis.mac onboarded -bool true      # setup is photographed separately
 "$T/py/bin/python" "$HERE/standin_gemini.py" "$SLOG" & SERVER=$!
 : > "$LOG"
+HANDS="$T/hands-address"; rm -f "$HANDS" "$ARGS.mcp"
 open --env JARVIS_ECHO_CANCELLATION=off --env JARVIS_LIVE_URL=ws://127.0.0.1:8765 --env JARVIS_CLAUDE="$HERE/standin_claude.sh" \
-     --env STANDIN_ARGS="$ARGS" --env JARVIS_TEST_SPEECH="$T/ask.wav" --env JARVIS_TEST_HEARD="Jarvis what time is it" "$APP"
+     --env STANDIN_ARGS="$ARGS" --env JARVIS_TEST_SPEECH="$T/ask.wav" --env JARVIS_TEST_HEARD="Jarvis what time is it" \
+     --env JARVIS_HANDS_ADDRESS_FILE="$HANDS" --env JARVIS_CONFIRM=cancel "$APP"
 waitfor "listening for his name\|not listening\|couldn't start" 120
 waitfor "\[said\]" 60 || diagnose
 sleep 2
+
+# 3. His hands: the tools Claude Code uses, served from inside the running app.
+read -r PORT TOKEN < "$HANDS" 2>/dev/null || { PORT=0; TOKEN=x; }
+mcp() { limit 40 curl -s -m 30 -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d "$1" "http://127.0.0.1:$PORT/mcp"; }
+tool() { mcp "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"; }
+INIT=$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}')
+LIST=$(mcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
+NOW=$(tool now '{}')
+TIMER=$(tool timer_start '{"minutes":0.05,"label":"test"}')
+TIMERS=$(tool timers '{}')
+SEND=$(tool send_message '{"to":"+440000000000","text":"Test"}')
+WEATHER=$(tool weather '{"place":"London"}')
+FIND=$(tool find_files '{"query":"Info.plist","by":"name"}')
+OPEN=$(tool open '{"target":"TextEdit"}')
+NOAUTH=$(curl -s -m 10 -o /dev/null -w "%{http_code}" -d '{}' "http://127.0.0.1:$PORT/mcp")
+waitfor "timer finished: test" 20
+sleep 4
+echo "---- his hands ----"
+for v in INIT NOW TIMER TIMERS SEND WEATHER FIND OPEN NOAUTH; do echo "$v: $(printf '%s' "${!v}" | head -c 400)"; done
+echo "tools: $(printf '%s' "$LIST" | grep -o '"name":"[a-z_]*"' | tr '\n' ' ')"
+echo "the stand-in Claude Code's call: $(cat "$ARGS.mcp" 2>/dev/null | head -c 300)"
+osascript -e 'tell application "TextEdit" to quit saving no' >/dev/null 2>&1
 echo "---- JARVIS's log (online) ----"; cat "$LOG"
 echo "---- stand-in Gemini ----"; cat "$SLOG"
 echo "---- Claude Code was started with ----"; cat "$ARGS" 2>/dev/null || echo "(not started)"
@@ -52,6 +76,18 @@ check "the brain did it" 'grep -q "\[brain\] call-1 done: It is 17:10" "$LOG"'
 check "the result went back to the voice" 'grep -q "toolResponse call-1 .*It is 17:10" "$SLOG"'
 check "he answered out loud" 'grep -q "\[said\] It is seventeen ten" "$LOG"'
 check "Claude Code ran on the plan, not an API key" 'test -s "$ARGS" && ! grep -q -- "--bare" "$ARGS"'
+check "Claude Code was given his hands" 'grep -q -- "--mcp-config" "$ARGS" && grep -q "mcp__jarvis" "$ARGS"'
+check "hands: they answer Claude Code's handshake" 'echo "$INIT" | grep -q "\"name\":\"jarvis\""'
+check "hands: every tool is listed" '[ "$(printf "%s" "$LIST" | grep -o "\"inputSchema\"" | wc -l | tr -d " ")" -ge 20 ]'
+check "hands: the stand-in Claude Code reached them through its config" 'grep -q "\"isError\":false" "$ARGS.mcp"'
+check "hands: the time" 'echo "$NOW" | grep -q "\"isError\":false"'
+check "hands: a timer runs" 'echo "$TIMERS" | grep -q "test"'
+check "hands: when it ends he says so" 'grep -q "timer finished: test" "$LOG" && grep -q "text .*test timer has finished" "$SLOG"'
+check "hands: sending waits for a countdown that can cancel it" 'echo "$SEND" | grep -q "cancelled; nothing was sent"'
+check "hands: weather" 'echo "$WEATHER" | grep -q "London.*°C"'
+check "hands: finding files" 'echo "$FIND" | grep -q "\"isError\":false"'
+check "hands: opening an app" 'echo "$OPEN" | grep -q "Opened TextEdit"'
+check "hands: no one without the secret gets in" '[ "$NOAUTH" = 401 ]'
 
 : > "$LOG"
 open --env JARVIS_ECHO_CANCELLATION=off --env JARVIS_CLAUDE="$HERE/standin_claude.sh" --env STANDIN_ARGS="$ARGS" --env JARVIS_TEST_SPEECH="$T/ask.wav" --env JARVIS_TEST_HEARD="Jarvis what time is it" "$APP"

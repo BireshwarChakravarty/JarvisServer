@@ -27,6 +27,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>ATSApplicationFontsPath</key><string>Fonts</string>
   <key>NSMicrophoneUsageDescription</key><string>JARVIS listens for his name on this Mac, and hears you when you talk to him.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>JARVIS recognises his name on this Mac, without sending audio anywhere.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>JARVIS reads and adds events when you ask him about your day.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>JARVIS reads, adds and ticks off reminders when you ask him.</string>
+  <key>NSContactsUsageDescription</key><string>JARVIS looks people up when you ask him to message or email them.</string>
+  <key>NSAppleEventsUsageDescription</key><string>JARVIS controls Music, Messages and Mail when you ask him to.</string>
 </dict></plist>
 PLIST
 codesign --force --sign - --timestamp=none "$APP"

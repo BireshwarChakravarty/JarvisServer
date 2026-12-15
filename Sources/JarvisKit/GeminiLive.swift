@@ -40,6 +40,25 @@ public enum Live {
         }
     }
 
+    /// A JSON Schema (as MCP tools describe their arguments) in the form Gemini's function
+    /// declarations take: OpenAPI-style upper-case type names, and only the keys it knows.
+    public static func schema(_ s: JSONValue) -> JSONValue {
+        guard case .object(let o) = s else { return s }
+        var out: [String: JSONValue] = [:]
+        for (k, v) in o {
+            switch k {
+            case "type": if let t = v.string { out[k] = .string(t.uppercased()) }
+            case "properties":
+                if case .object(let props) = v { out[k] = .object(props.mapValues { schema($0) }) }
+            case "items": out[k] = schema(v)
+            case "description", "enum", "required", "nullable", "format": out[k] = v
+            default: break
+            }
+        }
+        if case .array(let r)? = out["required"], r.isEmpty { out["required"] = nil }
+        return .object(out)
+    }
+
     /// The optional parts of a setup. Each can be left out, so if Gemini ever rejects one (a voice
     /// name it doesn't know, a language it doesn't support) JARVIS can find which and work without it.
     public enum Option: String, CaseIterable, Sendable, Codable {

@@ -28,6 +28,9 @@ final class Conductor {
     @ObservationIgnored let ears = Ears()
     @ObservationIgnored private let live = LiveClient()
     @ObservationIgnored var brain: Brain!
+    /// His hands: the tools Claude Code uses, served from inside the app.
+    let hands: MacHands
+    @ObservationIgnored let handsServer: HandsServer
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var woke = false
     @ObservationIgnored private var refreshing = false
@@ -46,7 +49,17 @@ final class Conductor {
 
     init(settings: Settings) {
         self.settings = settings
+        let hands = MacHands(timeZone: { .current }, city: { [weak settings] in
+            guard let c = settings?.city, !c.isEmpty else { return nil }
+            return c
+        })
+        self.hands = hands
+        let server = HandsServer { name, args in await hands.run(name, args) }
+        handsServer = server
+        server.start()
         brain = Brain { [weak settings] in settings?.character ?? Character() }
+        brain.mcpConfig = { server.mcpConfig }
+        hands.announce = { [weak self] note in self?.input(.announce(note)) }
         brain.onEvent = { [weak self] id, e in
             guard let self else { return }
             if let hook = self.brainHook, hook(id, e) { return }
@@ -224,6 +237,9 @@ final class Conductor {
     /// Stop: he stops talking at once.
     func hush() { input(.hush) }
 
+    /// The keyboard shortcut: talk to him (or, pressed again, that's all).
+    func summon() { input(.summon) }
+
     func setMuted(_ on: Bool) {
         settings.muted = on
         input(.mute(on))
@@ -266,7 +282,7 @@ final class Conductor {
             }
             let setup = Live.Setup(voice: settings.voice, languageCode: "en-GB",
                                    instruction: settings.character.voice(now: Date()),
-                                   tools: [Conversation.doTask], resumeHandle: resume, options: settings.voiceOptions)
+                                   tools: Conversation.voiceTools, resumeHandle: resume, options: settings.voiceOptions)
             live.connect(key: key, setup: setup)
         case .disconnectLive:
             live.disconnect()
@@ -288,6 +304,13 @@ final class Conductor {
             brain.submit(id: id, request: request)
         case .cancelJob(let id):
             brain.cancel(id: id)
+        case .handsCall(let id, let name, let args):
+            Log.info("voice", "quick \(name)")
+            Task {
+                let reply = await hands.run(name, args)
+                Log.info("hands", "\(name): \(reply.isError ? "problem: " : "")\(reply.text.prefix(200))")
+                input(.handsResult(id: id, reply: reply))
+            }
         case .speakLocally(let line):
             Log.info("said", line)
             Task {
@@ -367,6 +390,9 @@ final class Conductor {
         case .brainFailed(let id, let why): Log.info("brain", "\(id) failed: \(why)")
         case .playbackDrained, .tick: break
         case .hush: Log.info("voice", "stopped by you")
+        case .announce(let note): Log.info("voice", "telling you: \(note)")
+        case .summon: Log.info("voice", "shortcut")
+        case .handsResult: break
         case .mute(let on): Log.info("mic", on ? "off" : "on")
         }
     }

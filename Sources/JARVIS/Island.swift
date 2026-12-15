@@ -38,6 +38,18 @@ final class Island {
                                                queue: .main) { @Sendable [weak self] _ in MainActor.assumeIsolated { self?.place() } }
     }
 
+    /// For photographs: shows it whatever is happening.
+    func showForPhoto() -> NSWindow {
+        visible = true
+        panel.orderFrontRegardless()
+        return panel
+    }
+
+    func hide() {
+        visible = false
+        panel.orderOut(nil)
+    }
+
     static var hasNotch: Bool { (NSScreen.main?.safeAreaInsets.top ?? 0) > 0 }
 
     private func place() {
@@ -50,7 +62,7 @@ final class Island {
     /// Called a few times a second: shows or hides the island to match what's happening.
     func update() {
         let busy = conductor.phase != .standby && conductor.phase != .off
-            || conductor.jobs.contains { $0.status == .working }
+            || conductor.jobs.contains { $0.status == .working } || conductor.hands.pending != nil
         let show = busy && !mainWindowInFront()
         guard show != visible else { return }
         visible = show
@@ -69,6 +81,12 @@ struct IslandView: View {
         let line = conductor.said.isEmpty ? conductor.heard : conductor.said
         let working = conductor.jobs.last { $0.status == .working }
         VStack {
+            if let p = conductor.hands.pending {
+                Countdown(pending: p, hands: conductor.hands, compact: true)
+                    .padding(.top, notch ? 30 : 0)
+                    .frame(width: 440)
+                    .background(shape.fill(notch ? Color.black : .clear))
+            } else {
             HStack(spacing: 12) {
                 Orb(phase: conductor.phase, level: max(conductor.micLevel, conductor.voiceLevel))
                     .frame(width: 30, height: 30)
@@ -99,6 +117,7 @@ struct IslandView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, notch ? 34 : 12)
+
             .padding(.bottom, 12)
             .frame(width: 440)
             .background(shape.fill(notch ? Color.black : t.c(\.surface)))
@@ -106,6 +125,7 @@ struct IslandView: View {
             .shadow(color: .black.opacity(notch ? 0 : 0.45), radius: 16, y: 6)
             .contentShape(shape)
             .onTapGesture(perform: open)
+            }
             Spacer(minLength: 0)
         }
         .frame(width: 460, height: 96, alignment: .top)
@@ -138,6 +158,64 @@ struct Orb: View {
                     .scaleEffect(s)
             }
         }
+    }
+}
+
+/// Something about to be sent, with a countdown ring: it goes when the ring closes, unless you press
+/// Cancel (or Now to send at once).
+struct Countdown: View {
+    let pending: MacHands.Pending
+    let hands: MacHands
+    var compact = false
+    @Environment(Appearance.self) private var look
+
+    var body: some View {
+        let t = look.theme
+        TimelineView(.animation) { ctx in
+            let left = max(0, pending.deadline.timeIntervalSince(ctx.date))
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().stroke(t.c(\.hairline), lineWidth: 3)
+                    Circle().trim(from: 0, to: left / pending.seconds)
+                        .stroke(t.c(\.you), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Text("\(Int(left.rounded(.up)))").font(t.mono(12)).foregroundStyle(t.c(\.text))
+                }
+                .frame(width: 30, height: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t.label("Sending · \(pending.what)")).font(t.mono(10.5)).tracking(t.labelTracking)
+                        .foregroundStyle(t.c(\.you)).lineLimit(1)
+                    Text(pending.detail).font(t.body(compact ? 12 : 14)).foregroundStyle(t.c(\.text)).lineLimit(compact ? 1 : 2)
+                }
+                Spacer(minLength: 8)
+                Button("Cancel") { hands.decide(false) }
+                    .buttonStyle(PillButton(fill: t.c(\.surface), text: t.c(\.text), line: t.c(\.hairline)))
+                    .keyboardShortcut(.cancelAction)
+                Button("Now") { hands.decide(true) }
+                    .buttonStyle(PillButton(fill: t.c(\.you), text: t.c(\.ink), line: .clear))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 18).fill(compact ? t.c(\.ink) : t.c(\.surface).opacity(0.92)))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(t.c(\.you).opacity(0.5)))
+        }
+    }
+}
+
+struct PillButton: ButtonStyle {
+    let fill: Color
+    let text: Color
+    let line: Color
+    @Environment(Appearance.self) private var look
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(look.theme.medium(13))
+            .foregroundStyle(text)
+            .padding(.horizontal, 14).padding(.vertical, 7)
+            .background(Capsule().fill(fill))
+            .overlay(Capsule().stroke(line))
+            .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 #endif

@@ -14,6 +14,14 @@ enum BrainCheck {
         }
         print("Claude Code at \(path)")
         let brain = Brain { Character() }
+        // his hands too: Claude Code must connect to them
+        let hands = MacHands(timeZone: { .current }, city: { nil })
+        let server = HandsServer { name, args in await hands.run(name, args) }
+        server.start()
+        let waited = Date()
+        while server.port == nil, Date().timeIntervalSince(waited) < 10 { try? await Task.sleep(for: .milliseconds(50)) }
+        print("hands \(server.port.map { "listening on port \($0)" } ?? "NOT listening")")
+        brain.mcpConfig = { server.mcpConfig }
         var outcome: String?
         var ok = false
         brain.onEvent = { _, e in
@@ -31,6 +39,13 @@ enum BrainCheck {
         let start = Date()
         while outcome == nil, Date().timeIntervalSince(start) < 120 { try? await Task.sleep(for: .milliseconds(200)) }
         brain.shutdown()
+        if let status = brain.mcpStatus {
+            let connected = status["jarvis"] == "connected"
+            print("[\(connected ? "PASS" : "FAIL")] hands: Claude Code \(connected ? "connected to" : "didn't connect to") JARVIS's tools (\(status))")
+            if !connected { ok = false }
+        } else {
+            print("[INFO] hands: Claude Code didn't report its tools before answering")
+        }
         print("[\(ok ? "PASS" : "FAIL")] brain: Claude Code \(ok ? "accepted how JARVIS starts it and answered" : "didn't work"): \(outcome ?? "no answer in 2 minutes")")
         exit(ok ? 0 : 1)
     }

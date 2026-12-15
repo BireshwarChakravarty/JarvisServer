@@ -67,7 +67,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         island = i
         islandTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { @Sendable [weak self] _ in
-            MainActor.assumeIsolated { if self?.screen.setup == nil { self?.island?.update() } }
+            MainActor.assumeIsolated {
+                guard let self, self.screen.setup == nil else { return }
+                self.island?.update()
+                self.claimEscape()
+            }
+        }
+        let talk = HotKeys.shared.register(HotKeys.talk, keyCode: HotKeys.spaceKey, modifiers: HotKeys.control) { [weak self] in
+            guard let self, self.screen.setup == nil else { return }
+            self.conductor.summon()
+        }
+        Log.info("app", talk ? "⌃Space talks to him" : "⌃Space is taken by another app")
+    }
+
+    /// Esc is his only while there's something to stop: his voice, or a countdown.
+    private func claimEscape() {
+        let needed = conductor.phase == .speaking || conductor.hands.pending != nil
+        if needed, !HotKeys.shared.isRegistered(HotKeys.stop) {
+            HotKeys.shared.register(HotKeys.stop, keyCode: HotKeys.escapeKey, modifiers: 0) { [weak self] in
+                guard let self else { return }
+                if self.conductor.hands.pending != nil { self.conductor.hands.decide(false) } else { self.conductor.hush() }
+            }
+        } else if !needed, HotKeys.shared.isRegistered(HotKeys.stop) {
+            HotKeys.shared.unregister(HotKeys.stop)
         }
     }
 

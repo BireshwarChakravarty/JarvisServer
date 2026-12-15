@@ -33,6 +33,17 @@ public enum ClaudeStream {
         case retrying(reason: String, attempt: Int)
     }
 
+    /// From the start-up line: each MCP server Claude Code was given, and whether it connected.
+    public static func mcpServers(from line: String) -> [String: String]? {
+        guard line.contains("\"init\""), let data = line.data(using: .utf8),
+              let v = try? JSONDecoder().decode(JSONValue.self, from: data),
+              v["type"]?.string == "system", v["subtype"]?.string == "init",
+              case .array(let list)? = v["mcp_servers"] else { return nil }
+        var out: [String: String] = [:]
+        for s in list { if let n = s["name"]?.string { out[n] = s["status"]?.string ?? "unknown" } }
+        return out
+    }
+
     /// Reads one line of output. Lines that aren't relevant (hooks, usage, subagents) give nil.
     public static func event(from line: String) -> Event? {
         guard let data = line.data(using: .utf8),

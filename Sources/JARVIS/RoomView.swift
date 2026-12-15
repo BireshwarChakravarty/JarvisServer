@@ -38,6 +38,13 @@ struct RoomView: View {
                     if let b = conductor.blocker {
                         Blocker(text: b, action: openSettings).padding(.bottom, 12)
                     }
+                    if let p = conductor.hands.pending {
+                        Countdown(pending: p, hands: conductor.hands)
+                            .frame(maxWidth: 640)
+                            .padding(.horizontal, 24)
+                            .padding(.bottom, 12)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                     AskBar(conductor: conductor, openSettings: openSettings)
                         .frame(maxWidth: 640)
                         .padding(.horizontal, 24)
@@ -333,7 +340,7 @@ struct AskBar: View {
             }
             .buttonStyle(.plain)
             .help(conductor.settings.muted ? "Turn the microphone on" : "Turn the microphone off")
-            TextField("", text: $text, prompt: Text("Ask JARVIS anything…").foregroundStyle(t.c(\.dim)))
+            TextField("", text: $text, prompt: Text("Ask JARVIS anything…   ⌃Space to talk").foregroundStyle(t.c(\.dim)))
                 .textFieldStyle(.plain)
                 .font(t.body(15))
                 .foregroundStyle(t.c(\.text))

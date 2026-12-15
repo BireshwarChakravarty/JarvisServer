@@ -17,6 +17,10 @@ final class Brain {
     private var queue: [(id: String, request: String)] = []
     private var current: String?
     private let character: () -> Character
+    /// JARVIS's hands (the MCP server inside the app), for Claude Code's `--mcp-config`.
+    var mcpConfig: () -> String? = { nil }
+    /// Whether Claude Code connected to each MCP server it was given, from its start-up line.
+    private(set) var mcpStatus: [String: String]?
 
     init(character: @escaping () -> Character) {
         self.character = character
@@ -78,8 +82,10 @@ final class Brain {
         guard let path = Self.claudePath() else { return "Claude Code isn't installed on this Mac." }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
-        p.arguments = ClaudeStream.arguments(systemPrompt: character().brain(), mcpConfig: nil, model: nil)
-            + ["--allowedTools", "WebSearch,WebFetch"]
+        let mcp = mcpConfig()
+        if mcp == nil { Log.info("brain", "starting without hands (the hands server isn't listening)") }
+        p.arguments = ClaudeStream.arguments(systemPrompt: character().brain(), mcpConfig: mcp, model: nil)
+            + ["--allowedTools", mcp == nil ? "WebSearch,WebFetch" : "WebSearch,WebFetch,Read,mcp__jarvis"]
         p.currentDirectoryURL = Self.workspace
         var env = ProcessInfo.processInfo.environment
         // the plan's sign-in, never an API key that would bill separately
@@ -112,6 +118,10 @@ final class Brain {
         while let nl = buffer.firstIndex(of: 0x0A) {
             let line = String(decoding: buffer[buffer.startIndex..<nl], as: UTF8.self)
             buffer.removeSubrange(buffer.startIndex...nl)
+            if let servers = ClaudeStream.mcpServers(from: line) {
+                mcpStatus = servers
+                Log.info("brain", "hands: " + (servers.isEmpty ? "none" : servers.map { "\($0.key) \($0.value)" }.sorted().joined(separator: ", ")))
+            }
             guard let id = current, let e = ClaudeStream.event(from: line) else { continue }
             onEvent?(id, e)
             if case .done = e { current = nil; next() }
