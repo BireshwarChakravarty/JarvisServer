@@ -58,7 +58,7 @@ final class HandsServer: @unchecked Sendable {
     /// For the build's end-to-end check only: where to reach the hands.
     private func writeTestAddress() {
         guard let path = ProcessInfo.processInfo.environment["JARVIS_HANDS_ADDRESS_FILE"], let port else { return }
-        try? "\(port) \(token)".write(toFile: path, atomically: true, encoding: .utf8)
+        try? "\(port) \(token)\n".write(toFile: path, atomically: true, encoding: .utf8)
     }
 
     private func accept(_ c: NWConnection) {

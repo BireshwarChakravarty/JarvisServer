@@ -38,7 +38,9 @@ waitfor "\[said\]" 60 || diagnose
 sleep 2
 
 # 3. His hands: the tools Claude Code uses, served from inside the running app.
-read -r PORT TOKEN < "$HANDS" 2>/dev/null || { PORT=0; TOKEN=x; }
+PORT=0; TOKEN=x
+[ -s "$HANDS" ] && read -r PORT TOKEN < "$HANDS" || true
+echo "hands at port $PORT"
 mcp() { limit 40 curl -s -m 30 -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d "$1" "http://127.0.0.1:$PORT/mcp"; }
 tool() { mcp "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"; }
 INIT=$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}')
