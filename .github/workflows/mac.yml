@@ -46,7 +46,7 @@ jobs:
       # permissions given to him through every update (a build's own signature changes each time).
       - name: Permissions survive updates (the installer's signing)
         run: |
-          export JARVIS_SIGNING_DIR="$RUNNER_TEMP/signing"
+          export JARVIS_SIGNING_DIR="$RUNNER_TEMP/signing" JARVIS_SIGNING_DEBUG=1
           L="$RUNNER_TEMP/local"; mkdir -p "$L"
           sign() {
             rm -rf "$L/JARVIS.app"; cp -R dist/JARVIS.app "$L/"

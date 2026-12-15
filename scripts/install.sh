@@ -61,7 +61,22 @@ sign_locally() {
     security delete-keychain "$kc" 2>/dev/null; rm -f "$kc" "$pwf"
     return 1
   fi
-  codesign --force --sign "$hash" --keychain "$kc" --timestamp=none "$app" 2>&1 || return 1
+  if ! codesign --force --sign "$hash" --keychain "$kc" --timestamp=none "$app" 2>/dev/null; then
+    # some versions of codesign only find identities in keychains on the search list: add it for
+    # this one signature, then put the list back exactly as it was
+    local before ok=0
+    before="$(security list-keychains -d user)"
+    { echo "$before" | sed -e 's/^ *"//' -e 's/"$//'; echo "$kc"; } | tr '\n' '\0' | xargs -0 security list-keychains -d user -s
+    codesign --force --sign "$hash" --timestamp=none "$app" && ok=1
+    echo "$before" | sed -e 's/^ *"//' -e 's/"$//' | tr '\n' '\0' | xargs -0 security list-keychains -d user -s
+    if [ $ok != 1 ]; then
+      if [ -n "${JARVIS_SIGNING_DEBUG:-}" ]; then
+        echo "-- identities (code signing):" >&2; security find-identity -p codesigning "$kc" >&2 || true
+        echo "-- identities (any):" >&2; security find-identity "$kc" >&2 || true
+      fi
+      return 1
+    fi
+  fi
   codesign --verify "$app"
 }
 
