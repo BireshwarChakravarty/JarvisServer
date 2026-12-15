@@ -85,7 +85,7 @@ enum Photos {
             ("you", .you, { setup.settings.city = "London" }),
             ("look", .look, {}),
             ("hearing", .hearing, { setup.hearing = .ok("He can hear you, and won't hear himself.") }),
-            ("voice", .voice, { setup.voice = .ok("Connected, and he said hello.") }),
+            ("voice", .voice, { setup.voiceSetup.state = .downloading(0.62) }),
             ("brain", .brain, { setup.brain = .failed("Claude Code isn't signed in. Open Terminal, run claude, type /login, then check again.") }),
             ("hands", .hands, {}),
             ("try", .tryIt, { setup.name = .working }),

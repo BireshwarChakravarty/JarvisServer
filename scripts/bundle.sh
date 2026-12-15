@@ -3,14 +3,18 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION="$(cat VERSION).$(git rev-list --count HEAD 2>/dev/null || echo 0)"
+scripts/fetch-sherpa.sh                                   # his voice's engine (sherpa-onnx, Apache 2.0)
 swift build -c release --product JARVIS -Xswiftc -warnings-as-errors
 BIN="$(swift build -c release --show-bin-path)/JARVIS"
 APP=dist/JARVIS.app
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks" "$APP/Contents/Resources/Voice"
 cp "$BIN" "$APP/Contents/MacOS/JARVIS"
 cp -R App/Fonts "$APP/Contents/Resources/Fonts"           # the themes' fonts (SIL Open Font License)
 cp App/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp App/Voice/kokoro-manifest.json App/Voice/NOTICE.txt "$APP/Contents/Resources/Voice/"   # his voice's files (each with its checksum) and their licences
+cp -a Vendor/sherpa-onnx/lib/*.dylib "$APP/Contents/Frameworks/"
+for f in "$APP/Contents/Frameworks/"*.dylib; do [ -L "$f" ] || codesign --force --sign - --timestamp=none "$f"; done
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

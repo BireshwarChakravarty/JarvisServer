@@ -21,7 +21,7 @@ final class AudioEngine: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private let micFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
-    private let voiceFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(Live.outputRate), channels: 1, interleaved: false)!
+    private let voiceFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(Speech.outputRate), channels: 1, interleaved: false)!
     private var converter: AVAudioConverter?
     private let lock = NSLock()
     private var ring = Data()                         // the last few seconds, 16 kHz s16le

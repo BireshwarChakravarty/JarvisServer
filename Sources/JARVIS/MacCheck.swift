@@ -4,7 +4,7 @@ import JarvisKit
 import SwiftUI
 
 /// "Check this Mac": what GitHub's machines can't test, tested where it matters. Real microphone,
-/// real speakers, his name, his own echo, the Gemini key, Claude Code on your plan. Every line
+/// real speakers, his name, his own echo, his voice, Claude Code on your plan. Every line
 /// says plainly what happened.
 @MainActor
 @Observable
@@ -38,7 +38,7 @@ final class MacCheck {
             Line(id: "hear", title: "Hears you"),
             Line(id: "name", title: "Catches “Jarvis”"),
             Line(id: "self", title: "Doesn't hear himself"),
-            Line(id: "voice", title: "Gemini voice"),
+            Line(id: "voice", title: "His voice (on this Mac)"),
             Line(id: "brain", title: "Claude Code on your plan"),
         ]
         Log.info("check", "started")
@@ -96,11 +96,11 @@ final class MacCheck {
 
     private func voiceAndBrain() async {
         set("voice", .running, "")
-        if let key = conductor.settings.geminiKey {
-            let r = await Checks.voice(key: key, settings: conductor.settings, greet: false, play: { _ in })
-            set("voice", r.ok ? .passed : .failed, r.ok ? "Connected; voice “\(conductor.settings.voice)”." : r.detail)
+        if Kokoro.Model.installed {
+            let r = await Checks.voice(conductor, speak: "This is my voice, \(conductor.settings.address).") { _ in }
+            set("voice", r.ok ? .passed : .failed, r.ok ? "\(conductor.settings.voice), running on this Mac." : r.detail)
         } else {
-            set("voice", .failed, "No Gemini key yet. Add it above.")
+            set("voice", .failed, "Not downloaded yet: Settings › His voice.")
         }
         set("brain", .running, "")
         let b = await Checks.brain(conductor)
@@ -123,7 +123,7 @@ final class MacCheck {
     private func speakThroughHim(_ text: String) async {
         let pcm = await LocalVoice().render(text)
         conductor.audio.play(pcm)
-        let seconds = Double(pcm.count) / Double(Live.outputRate * 2)
+        let seconds = Double(pcm.count) / Double(Speech.outputRate * 2)
         try? await Task.sleep(for: .seconds(seconds + 0.3))
     }
 }

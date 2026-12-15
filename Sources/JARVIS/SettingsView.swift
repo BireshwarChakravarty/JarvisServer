@@ -6,31 +6,32 @@ struct SettingsView: View {
     @Bindable var settings: Settings
     var conductor: Conductor
     var check: MacCheck
-    @State private var key = ""
-    @State private var keySaved = false
+    @State private var voiceSetup: VoiceSetup
+
+    init(settings: Settings, conductor: Conductor, check: MacCheck) {
+        self.settings = settings
+        self.conductor = conductor
+        self.check = check
+        _voiceSetup = State(initialValue: VoiceSetup(conductor: conductor))
+    }
 
     var body: some View {
         Form {
-            Section("Voice") {
-                LabeledContent("Gemini key") {
-                    HStack {
-                        SecureField(settings.geminiKey == nil ? "Paste your key" : "Saved", text: $key)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 260)
-                        Button(keySaved ? "Saved" : "Save") {
-                            settings.geminiKey = key
-                            key = ""
-                            keySaved = settings.geminiKey != nil
-                            conductor.keyChanged()
-                        }
-                        .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
+            Section("His voice") {
+                VoicePicker(setup: voiceSetup).padding(.vertical, 4)
+                if voiceSetup.state != .ready, !voiceSetup.downloading {
+                    Button("Download his voice") { Task { await voiceSetup.get() } }
                 }
-                Link("Get a free key from Google AI Studio", destination: URL(string: "https://aistudio.google.com/apikey")!)
-                    .font(.callout)
-                Text("Free. On Google's free tier, Google may use conversations to improve its products.")
-                    .font(.callout).foregroundStyle(.secondary)
-                TextField("His voice", text: $settings.voice)
+                LabeledContent("Speed") {
+                    Slider(value: $settings.speed, in: 0.8...1.25, step: 0.05).frame(width: 220)
+                }
+            }
+            Section("His mind") {
+                Picker("Claude model", selection: $settings.model) {
+                    Text("Sonnet: quick").tag("sonnet")
+                    Text("Opus: deepest").tag("opus")
+                }
+                Text("Takes effect the next time JARVIS starts.").font(.callout).foregroundStyle(.secondary)
             }
             Section("His look") {
                 ThemePicker().padding(.vertical, 4)

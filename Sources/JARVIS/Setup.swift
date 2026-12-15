@@ -12,7 +12,6 @@ final class SetupModel {
     enum Status: Equatable { case idle, working, ok(String), failed(String) }
 
     var step: Step = .welcome
-    var key = ""
     var hearing: Status = .idle
     var voice: Status = .idle
     var brain: Status = .idle
@@ -20,11 +19,13 @@ final class SetupModel {
 
     let settings: Settings
     let conductor: Conductor
+    let voiceSetup: VoiceSetup
     var onFinish: () -> Void = {}
 
     init(settings: Settings, conductor: Conductor) {
         self.settings = settings
         self.conductor = conductor
+        voiceSetup = VoiceSetup(conductor: conductor)
     }
 
     func next() {
@@ -55,18 +56,8 @@ final class SetupModel {
         }
     }
 
-    func checkVoice() async {
-        let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !k.isEmpty { settings.geminiKey = k; key = "" }
-        guard let stored = settings.geminiKey else { voice = .failed("Paste your key first."); return }
-        voice = .working
-        let r = await Checks.voice(key: stored, settings: settings, greet: true) { [conductor] pcm in conductor.audio.play(pcm) }
-        voice = r.ok ? .ok(r.detail) : .failed(r.detail)
-        conductor.keyChanged()
-    }
-
     func skipVoice() {
-        voice = .ok("He'll use the Mac's own voice. Add a key in Settings any time.")
+        voice = .ok("He'll use the Mac's own voice for now. Download his own in Settings any time.")
         next()
     }
 
@@ -118,7 +109,7 @@ struct SetupView: View {
     private var phase: Phase {
         switch m.step {
         case .tryIt: if case .working = m.name { return .listening } else { return .standby }
-        case .voice: if case .working = m.voice { return .speaking } else { return .standby }
+        case .voice: if m.voiceSetup.playing != nil { return .speaking } else if case .downloading = m.voiceSetup.state { return .thinking } else { return .standby }
         case .brain: if case .working = m.brain { return .thinking } else { return .standby }
         default: return .standby
         }
@@ -144,17 +135,11 @@ struct SetupView: View {
             StatusLine(status: m.hearing, working: "Waiting for you to allow the microphone…")
         case .voice:
             Title("My voice.")
-            Prose("My natural voice is Google's Gemini, free with a key from Google AI Studio. On the free tier, Google may use conversations to improve its products.")
-            Link("Get a free key from Google AI Studio", destination: URL(string: "https://aistudio.google.com/apikey")!)
-                .font(look.theme.medium(14)).foregroundStyle(look.theme.c(\.him))
-            SecureField(m.settings.geminiKey == nil ? "Paste your Gemini key" : "Key saved. Paste a new one to replace it", text: $m.key)
-                .textFieldStyle(.plain).font(look.theme.body(15))
-                .padding(.horizontal, 14).padding(.vertical, 11)
-                .background(RoundedRectangle(cornerRadius: 10).fill(look.theme.c(\.surface)).stroke(look.theme.c(\.hairline)))
-            StatusLine(status: m.voice, working: "Connecting to Gemini…")
+            Prose("My voice lives on this Mac: no account, no key, nothing sent anywhere to speak. Choose the one you'd like; you'll hear each as you pick it.")
+            VoicePicker(setup: m.voiceSetup)
         case .brain:
             Title("My mind.")
-            Prose("The real work (your calendar, mail, apps, the web) is done by Claude Code, on your own Claude plan. No API key, no extra bill.")
+            Prose("I think and act with Claude Code, on your own Claude plan: your calendar, mail, apps, the web. No API key, no extra bill.")
             StatusLine(status: m.brain, working: "Asking Claude Code…")
         case .hands:
             Title("My hands.")
@@ -180,11 +165,14 @@ struct SetupView: View {
                 if case .ok = m.hearing { Primary("Continue") { m.next() } }
                 else { Primary(m.hearing == .working ? "Waiting for you…" : "Allow the microphone") { Task { await m.allowHearing() } }.disabled(m.hearing == .working) }
             case .voice:
-                if case .ok = m.voice { Primary("Continue") { m.next() } }
-                else {
+                switch m.voiceSetup.state {
+                case .ready:
+                    Primary("Continue") { m.next() }
+                case .downloading:
+                    Primary("Downloading…") {}.disabled(true)
+                case .notDownloaded, .failed:
                     Button("Use the Mac's voice for now") { m.skipVoice() }.buttonStyle(.plain).font(look.theme.medium(13)).foregroundStyle(look.theme.c(\.dim))
-                    Primary(m.voice == .working ? "Connecting…" : "Check my voice") { Task { await m.checkVoice() } }
-                        .disabled(m.voice == .working || (m.key.isEmpty && m.settings.geminiKey == nil))
+                    Primary(m.voiceSetup.state == .notDownloaded ? "Download my voice" : "Try again") { Task { await m.voiceSetup.get() } }
                 }
             case .brain:
                 if case .ok = m.brain { Primary("Continue") { m.next() } }

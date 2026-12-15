@@ -19,6 +19,8 @@ final class Brain {
     private let character: () -> Character
     /// JARVIS's hands (the MCP server inside the app), for Claude Code's `--mcp-config`.
     var mcpConfig: () -> String? = { nil }
+    /// Which Claude model (nil: Claude Code's default).
+    var model: () -> String? = { nil }
     /// Whether Claude Code connected to each MCP server it was given, from its start-up line.
     private(set) var mcpStatus: [String: String]?
 
@@ -84,7 +86,7 @@ final class Brain {
         p.executableURL = URL(fileURLWithPath: path)
         let mcp = mcpConfig()
         if mcp == nil { Log.info("brain", "starting without hands (the hands server isn't listening)") }
-        p.arguments = ClaudeStream.arguments(systemPrompt: character().brain(), mcpConfig: mcp, model: nil)
+        p.arguments = ClaudeStream.arguments(systemPrompt: character().instructions(now: Date()), mcpConfig: mcp, model: model())
             + ["--allowedTools", mcp == nil ? "WebSearch,WebFetch" : "WebSearch,WebFetch,Read,mcp__jarvis"]
         p.currentDirectoryURL = Self.workspace
         var env = ProcessInfo.processInfo.environment

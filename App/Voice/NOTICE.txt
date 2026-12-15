@@ -1,0 +1,10 @@
+JARVIS's voice runs on this Mac with these open-source parts:
+
+- Kokoro-82M (the voice model), by hexgrad. Apache License 2.0.
+  https://huggingface.co/hexgrad/Kokoro-82M
+  The int8 ONNX export used here is from csukuangfj/kokoro-int8-multi-lang-v1_0 (Apache License 2.0),
+  downloaded on first use from a pinned revision, each file checked against its SHA-256.
+- sherpa-onnx, by k2-fsa (Next-gen Kaldi). Apache License 2.0. https://github.com/k2-fsa/sherpa-onnx
+- ONNX Runtime, by Microsoft. MIT License. https://github.com/microsoft/onnxruntime
+- espeak-ng (pronunciation of words, inside sherpa-onnx, and its English data). GNU GPL v3.
+  https://github.com/espeak-ng/espeak-ng

@@ -36,12 +36,19 @@ jobs:
           sw_vers
           swift --version
           system_profiler SPDisplaysDataType | grep -E "Chipset|Metal" || true
+      - name: His voice's engine (sherpa-onnx, pinned)
+        run: scripts/fetch-sherpa.sh
       - name: Unit tests
         run: swift test
       - name: Build the app
         run: scripts/bundle.sh
       - name: Self-test inside the built app
         run: dist/JARVIS.app/Contents/MacOS/JARVIS --selftest "$RUNNER_TEMP/photos"
+      # His voice, exactly as setup gets it: downloaded and checked file by file, loaded, and each
+      # British voice saying a line (saved with the photographs, to listen to).
+      - name: His voice (Kokoro, on the Mac)
+        timeout-minutes: 10
+        run: dist/JARVIS.app/Contents/MacOS/JARVIS --check-voice "$RUNNER_TEMP/photos/voice"
       # The installer signs JARVIS with an identity made on the Mac once, so macOS keeps the
       # permissions given to him through every update (a build's own signature changes each time).
       - name: Permissions survive updates (the installer's signing)
@@ -79,10 +86,9 @@ jobs:
           n=$(ls "$RUNNER_TEMP/photos"/window-*.png "$RUNNER_TEMP/photos"/setup-*.png "$RUNNER_TEMP/photos"/island-*.png 2>/dev/null | wc -l | tr -d ' ')
           echo "$n window photographs"
           [ "$n" = 32 ]
-      # The whole app, as you'd use it: "Jarvis, what time is it?" is spoken through a virtual sound
-      # card into the microphone; his on-device ears must catch his name; the voice (a stand-in that
-      # speaks Gemini Live's protocol) hears the request and hands a job to the brain (a stand-in for
-      # Claude Code); the result goes back and he answers out loud.
+      # The whole app, as you'd use it: "Jarvis, what time is it?" goes through the microphone's path;
+      # his on-device ears must catch his name and the request; the brain (a stand-in for Claude Code)
+      # answers; he says it in his own voice, on the Mac. Then his hands are used as Claude uses them.
       - name: End to end - hears his name, talks, works
         timeout-minutes: 15
         run: |
@@ -91,7 +97,6 @@ jobs:
             sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('kTCCServiceSpeechRecognition', 'com.jarvis.mac', 0, 2, 3, 1, 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));" 2>&1 \
               && echo "permitted speech recognition in $db" || echo "couldn't permit speech recognition in $db"
           done
-          python3 -m venv "$RUNNER_TEMP/e2e/py" && "$RUNNER_TEMP/e2e/py/bin/pip" -q install websockets
           EARS_REQUIRED=${{ matrix.runner == 'macos-26' && '1' || '0' }} Tests/EndToEnd/run.sh "$PWD/dist/JARVIS.app" "$RUNNER_TEMP/e2e"
       - name: If the app crashed, macOS's crash report
         if: failure()

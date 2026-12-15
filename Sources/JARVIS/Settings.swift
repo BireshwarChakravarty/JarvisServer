@@ -3,7 +3,7 @@ import Foundation
 import JarvisKit
 import Security
 
-/// What the user chooses. Plain preferences in UserDefaults; the Gemini key in the keychain.
+/// What the user chooses. Plain preferences in UserDefaults.
 @MainActor
 @Observable
 final class Settings {
@@ -11,56 +11,37 @@ final class Settings {
 
     var address: String { didSet { d.set(address, forKey: "address") } }
     var city: String { didSet { d.set(city, forKey: "city") } }
-    var voice: String { didSet { d.set(voice, forKey: "voice") } }
+    /// His voice: one of Kokoro's British voices (George, Lewis, Daniel, Fable).
+    var voice: String { didSet { d.set(voice, forKey: "kokoroVoice") } }
+    /// How fast he speaks (1 is natural).
+    var speed: Double { didSet { d.set(speed, forKey: "voiceSpeed") } }
+    /// Which Claude model is his mind: "sonnet" (quick) or "opus" (deepest).
+    var model: String { didSet { d.set(model, forKey: "brainModel") } }
     var muted: Bool { didSet { d.set(muted, forKey: "muted") } }
-    /// The optional parts of his voice's setup that Gemini accepts on this key (all, unless a check
-    /// found one it refuses).
-    var voiceOptions: Set<Live.Option> {
-        didSet {
-            let off = Live.Option.allCases.filter { !voiceOptions.contains($0) }.map(\.rawValue)
-            d.set(off, forKey: "voiceOptionsOff")
-        }
-    }
     /// First-run setup is done.
     var onboarded: Bool { didSet { d.set(onboarded, forKey: "onboarded") } }
 
     init() {
         address = d.string(forKey: "address") ?? "sir"
         city = d.string(forKey: "city") ?? ""
-        voice = d.string(forKey: "voice") ?? "Charon"
+        voice = Kokoro.voice(named: d.string(forKey: "kokoroVoice") ?? "George").name
+        speed = d.object(forKey: "voiceSpeed") as? Double ?? 1.0
+        model = d.string(forKey: "brainModel") ?? "sonnet"
         muted = d.bool(forKey: "muted")
         onboarded = d.bool(forKey: "onboarded")
-        let off = Set((d.stringArray(forKey: "voiceOptionsOff") ?? []).compactMap(Live.Option.init(rawValue:)))
-        voiceOptions = Set(Live.Option.allCases).subtracting(off)
+        Self.forgetGeminiKey()
     }
 
     var character: Character {
         Character(address: address.isEmpty ? "sir" : address, city: city.isEmpty ? nil : city, timeZone: .current)
     }
 
-    // MARK: Gemini key
-
-    private static let service = "JARVIS Gemini key"
-
-    var geminiKey: String? {
-        get {
-            if let env = ProcessInfo.processInfo.environment["GEMINI_API_KEY"], !env.isEmpty { return env }
-            if ProcessInfo.processInfo.environment["JARVIS_LIVE_URL"] != nil { return "stand-in" }
-            let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
-                                    kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-            var out: AnyObject?
-            guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-            return String(data: data, encoding: .utf8)
-        }
-        set {
-            let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service]
-            SecItemDelete(base as CFDictionary)
-            guard let v = newValue?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else { return }
-            var add = base
-            add[kSecValueData as String] = Data(v.utf8)
-            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            SecItemAdd(add as CFDictionary, nil)
-        }
+    /// Earlier versions kept a Gemini key in the keychain; it's no longer used, so it's removed.
+    private static func forgetGeminiKey() {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "JARVIS Gemini key"]
+        SecItemDelete(q as CFDictionary)
+        UserDefaults.standard.removeObject(forKey: "voiceOptionsOff")
+        UserDefaults.standard.removeObject(forKey: "voice")
     }
 }
 #endif

@@ -2,79 +2,6 @@ import Foundation
 import Testing
 @testable import JarvisKit
 
-@Suite struct GeminiLiveWire {
-    func object(_ s: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(s.utf8)) }
-
-    @Test func setupMatchesTheDocumentedShape() throws {
-        let m = try object(Live.Setup(voice: "Puck", languageCode: "en-GB", instruction: "Be brief.",
-                                      tools: [Conversation.doTask], resumeHandle: nil).message())
-        let s = try #require(m["setup"])
-        #expect(s["model"] == "models/gemini-4-live")
-        #expect(s["generationConfig"]?["responseModalities"] == ["AUDIO"])
-        #expect(s["generationConfig"]?["speechConfig"]?["voiceConfig"]?["prebuiltVoiceConfig"]?["voiceName"] == "Puck")
-        #expect(s["generationConfig"]?["speechConfig"]?["languageCode"] == "en-GB")
-        // fast mode: no thinking level, so tool results can be scheduled
-        #expect(s["generationConfig"]?["thinkingConfig"] == nil)
-        #expect(s["systemInstruction"]?["parts"] == [["text": "Be brief."]])
-        #expect(s["sessionResumption"] == [:])
-        #expect(s["contextWindowCompression"] == ["slidingWindow": [:]])
-        #expect(s["inputAudioTranscription"] == [:])
-        #expect(s["outputAudioTranscription"] == [:])
-        guard case .array(let tools)? = s["tools"] else { Issue.record("no tools"); return }
-        #expect(tools.count == 2)
-        let decl = tools[0]["functionDeclarations"]
-        guard case .array(let fns)? = decl else { Issue.record("no declarations"); return }
-        #expect(fns[0]["name"] == "do_task")
-        #expect(fns[0]["behavior"] == "NON_BLOCKING")
-        #expect(fns[0]["parameters"]?["required"] == ["request"])
-        #expect(tools[1] == ["googleSearch": [:]])
-        // never send settings the model rejects
-        #expect(s["proactivity"] == nil)
-        #expect(s["generationConfig"]?["enableAffectiveDialog"] == nil)
-    }
-
-    @Test func resumingCarriesTheHandle() throws {
-        let m = try object(Live.Setup(voice: "Puck", instruction: "x", resumeHandle: "abc").message())
-        #expect(m["setup"]?["sessionResumption"] == ["handle": "abc"])
-    }
-
-    @Test func audioIsBase64PCMAt16kHz() throws {
-        let pcm = Data([1, 0, 255, 127])
-        let m = try object(Live.audio(pcm))
-        #expect(m["realtimeInput"]?["audio"]?["mimeType"] == "audio/pcm;rate=16000")
-        #expect(m["realtimeInput"]?["audio"]?["data"]?.string.flatMap { Data(base64Encoded: $0) } == pcm)
-    }
-
-    @Test func toolResponseCarriesSchedulingInsideResponse() throws {
-        let m = try object(Live.toolResponse(id: "c1", name: "do_task", result: "done", scheduling: .whenIdle))
-        let r = m["toolResponse"]?["functionResponses"]
-        #expect(r == [["id": "c1", "name": "do_task", "response": ["result": "done", "scheduling": "WHEN_IDLE"]]])
-    }
-
-    @Test func contextUpdateUsesTheWireName() throws {
-        let m = try object(Live.contextUpdate(instruction: "New."))
-        #expect(m["contextUpdate"]?["systemInstruction"]?["parts"] == [["text": "New."]])
-    }
-
-    @Test func readsEveryServerEventInOrder() throws {
-        let audio = Data([0, 1, 2, 3]).base64EncodedString()
-        let msg = """
-        {"serverContent":{"inputTranscription":{"text":"what time"},"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"\(audio)"}}]},"outputTranscription":{"text":"It's"},"generationComplete":true,"turnComplete":true}}
-        """
-        #expect(try Live.events(from: msg) == [.heard("what time"), .audio(Data([0, 1, 2, 3])), .said("It's"), .generationComplete, .turnComplete])
-        #expect(try Live.events(from: #"{"setupComplete":{}}"#) == [.ready])
-        #expect(try Live.events(from: #"{"serverContent":{"interrupted":true}}"#) == [.interrupted])
-        #expect(try Live.events(from: #"{"toolCall":{"functionCalls":[{"id":"c1","name":"do_task","args":{"request":"x"}}]}}"#)
-                == [.toolCall(.init(id: "c1", name: "do_task", args: ["request": "x"]))])
-        #expect(try Live.events(from: #"{"toolCallCancellation":{"ids":["c1"]}}"#) == [.toolCancelled(["c1"])])
-        #expect(try Live.events(from: #"{"goAway":{"timeLeft":"5s"}}"#) == [.goAway(seconds: 5)])
-        #expect(try Live.events(from: #"{"sessionResumptionUpdate":{"newHandle":"h2","resumable":true}}"#) == [.resumable(handle: "h2")])
-        #expect(try Live.events(from: #"{"sessionResumptionUpdate":{"newHandle":"","resumable":false}}"#) == [.notResumable])
-        #expect(try Live.events(from: #"{"voiceActivity":{"type":"ACTIVITY_END"}}"#) == [.userStopped])
-        #expect(try Live.events(from: #"{"usageMetadata":{"totalTokenCount":5}}"#) == [])
-    }
-}
-
 @Suite struct ClaudeStreamWire {
     @Test func argumentsUseThePlanNotAnAPIKey() {
         let a = ClaudeStream.arguments(systemPrompt: "p", mcpConfig: nil, model: nil)
@@ -126,63 +53,44 @@ import Testing
 
     @Test func characterStaysInCharacter() {
         let c = Character(address: "sir", city: "Lisbon", timeZone: TimeZone(identifier: "Europe/Lisbon")!)
-        let v = c.voice(now: Date(timeIntervalSince1970: 1_796_740_000))
-        #expect(v.contains("do_task"))
+        let v = c.instructions(now: Date(timeIntervalSince1970: 1_796_740_000))
         #expect(v.contains("Europe/Lisbon"))
         #expect(v.contains("24-hour"))
         #expect(v.contains("Lisbon"))
+        #expect(v.contains("spoken aloud"))
+        #expect(v.contains("ui_look"))
         #expect(!v.contains("Iron Man"))                     // an original character, not a film's
-        #expect(c.brain().contains("one to three short plain sentences"))
     }
 }
 
-@Suite struct VoicePlugin {
-    @Test func geminiEncodesEveryCommandAsItsDocumentedMessage() throws {
-        let w = GeminiWire()
-        #expect(try w.encode(.text("hi")) == Live.text("hi"))
-        #expect(try w.encode(.audioStreamEnd) == Live.audioStreamEnd())
-        #expect(try w.encode(.toolResult(id: "c", name: "do_task", result: "x", scheduling: .silent))
-                == Live.toolResponse(id: "c", name: "do_task", result: "x", scheduling: .silent))
-        #expect(try w.events(from: #"{"setupComplete":{}}"#) == [.ready])
+@Suite struct Speaking {
+    @Test func sentencesAreSpokenAsSoonAsTheyreWhole() {
+        var b = "One moment, sir. Your next meeting is at 14:30 with Dr. Patel"
+        #expect(Speech.sentences(from: &b) == ["One moment, sir."])
+        #expect(b == " Your next meeting is at 14:30 with Dr. Patel")
+        b += ", about 3.5 miles away. Shall I"
+        #expect(Speech.sentences(from: &b) == ["Your next meeting is at 14:30 with Dr. Patel, about 3.5 miles away."])
+        #expect(b == " Shall I")
+        var c = "Done!\nAnything else?"
+        #expect(Speech.sentences(from: &c) == ["Done!"])
+        #expect(c == "Anything else?")
+    }
+
+    @Test func markdownIsNeverReadOut() {
+        #expect(Speech.clean("**Two** meetings: see [the agenda](https://x.y/z) 🙂") == "Two meetings: see the agenda")
+        #expect(Speech.clean("- `ls` the folder") == "ls the folder")
+        #expect(Speech.clean("## Summary") == "Summary")
+        #expect(Speech.clean("1. First thing") == "First thing")
+    }
+
+    @Test func hisOwnVoiceIsNotARequest() {
+        #expect(Speech.isEcho("take an umbrella", of: "Light rain from about five, so take an umbrella."))
+        #expect(!Speech.isEcho("what about tomorrow", of: "Light rain from about five, so take an umbrella."))
+        #expect(Speech.isStop("Never mind."))
+        #expect(Speech.isStop("stop"))
+        #expect(!Speech.isStop("stop the music"))
     }
 }
-
-@Suite struct SetupOptions {
-    func object(_ s: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(s.utf8)) }
-
-    @Test func theBareMinimumIsModelAudioAndInstructions() throws {
-        let m = try object(Live.Setup(voice: "Puck", languageCode: "en-GB", instruction: "x",
-                                      tools: [Conversation.doTask], options: []).message())
-        #expect(m == ["setup": ["model": "models/gemini-4-live",
-                                "generationConfig": ["responseModalities": ["AUDIO"]],
-                                "systemInstruction": ["parts": [["text": "x"]]]]])
-    }
-
-    @Test func eachOptionAddsOnlyItsOwnPart() throws {
-        func setup(_ o: Live.Option) throws -> JSONValue {
-            try object(Live.Setup(voice: "Puck", languageCode: "en-GB", instruction: "x", tools: [Conversation.doTask], options: [o]).message())["setup"]!
-        }
-        #expect(try setup(.voice)["generationConfig"]?["speechConfig"] == ["voiceConfig": ["prebuiltVoiceConfig": ["voiceName": "Puck"]]])
-        #expect(try setup(.language)["generationConfig"]?["speechConfig"] == ["languageCode": "en-GB"])
-        #expect(try setup(.search)["tools"] == [["googleSearch": [:]]])
-        guard case .array(let tl)? = try setup(.functions)["tools"], case .array(let fns)? = tl.first?["functionDeclarations"] else { Issue.record("no functions"); return }
-        #expect(fns[0]["behavior"] == nil)                  // blocking unless nonBlocking is on too
-        #expect(try setup(.compression)["contextWindowCompression"] == ["slidingWindow": [:]])
-        #expect(try setup(.resumption)["sessionResumption"] == [:])
-        #expect(try setup(.interruptions)["realtimeInputConfig"] != nil)
-        #expect(try setup(.transcripts)["outputAudioTranscription"] == [:])
-    }
-
-    @Test func refusalsAreExplainedPlainly() {
-        #expect(Live.explain(closeCode: 1008, reason: "API key not valid. Please pass a valid API key.", httpStatus: nil).contains("didn't accept the key"))
-        #expect(Live.explain(closeCode: nil, reason: nil, httpStatus: 403).contains("didn't accept the key"))
-        #expect(Live.explain(closeCode: 1011, reason: "RESOURCE_EXHAUSTED", httpStatus: nil).contains("allowance"))
-        #expect(Live.explain(closeCode: 1007, reason: "Invalid voice name: Charon", httpStatus: nil) == "Gemini closed the connection: Invalid voice name: Charon")
-        #expect(Live.explain(closeCode: nil, reason: nil, httpStatus: 404).contains("isn't available"))
-        #expect(Live.explain(closeCode: 1006, reason: "", httpStatus: nil).contains("code 1006"))
-    }
-}
-
 
 @Suite struct Themes {
     func luminance(_ c: Design.RGB) -> Double {

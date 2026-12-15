@@ -2,7 +2,6 @@
 import AVFoundation
 import Foundation
 import JarvisKit
-import Network
 import Speech
 
 /// Runs the conversation: feeds every input from the ears, the voice, the brain and the clock into
@@ -18,6 +17,8 @@ final class Conductor {
     private(set) var voiceLevel: Float = 0
     /// Something the user needs to fix before he can work (no key, no microphone…).
     private(set) var blocker: String?
+    /// His own voice (Kokoro) is loaded; otherwise he speaks in the Mac's voice.
+    private(set) var kokoroReady = false
     private(set) var echoCancelling = false
     /// The last six seconds of sound (yours while you talk, his while he speaks), for the voice ring.
     private(set) var history: [Float] = Array(repeating: 0, count: 120)
@@ -26,20 +27,21 @@ final class Conductor {
     @ObservationIgnored private var c = Conversation()
     @ObservationIgnored var audio = AudioEngine()
     @ObservationIgnored let ears = Ears()
-    @ObservationIgnored private let live = LiveClient()
+    @ObservationIgnored let kokoro = Kokoro()
     @ObservationIgnored var brain: Brain!
     /// His hands: the tools Claude Code uses, served from inside the app.
     let hands: MacHands
     @ObservationIgnored let handsServer: HandsServer
     @ObservationIgnored private var timer: Timer?
-    @ObservationIgnored private var woke = false
     @ObservationIgnored private var refreshing = false
     @ObservationIgnored private let started = Date()
     @ObservationIgnored private var lastTick: Double = 0
     @ObservationIgnored private var startedListening = false
     @ObservationIgnored private let localVoice = LocalVoice()
-    @ObservationIgnored private let network = NWPathMonitor()
-    @ObservationIgnored private var online = true
+    /// Lines waiting to be spoken, in order; one is rendered while the one before it plays.
+    @ObservationIgnored private var lines: [String] = []
+    @ObservationIgnored private var rendering = false
+    @ObservationIgnored private var speechGeneration = 0
     /// While the Mac check runs, what the ears hear goes to it instead of the conversation.
     @ObservationIgnored var earsHook: ((String) -> Void)?
     /// While the Mac check runs, the brain's events for its own job go to it.
@@ -58,6 +60,7 @@ final class Conductor {
         handsServer = server
         server.start()
         brain = Brain { [weak settings] in settings?.character ?? Character() }
+        brain.model = { [weak settings] in settings?.model }
         brain.mcpConfig = { server.mcpConfig }
         hands.announce = { [weak self] note in self?.input(.announce(note)) }
         brain.onEvent = { [weak self] id, e in
@@ -70,32 +73,25 @@ final class Conductor {
             if let hook = self.brainFailHook, hook(id, why) { return }
             self.input(.brainFailed(jobID: id, reason: why))
         }
-        live.onEvent = { [weak self] e in self?.input(.live(e)) }
-        live.onClosed = { [weak self] why in self?.input(.liveClosed(reason: why)) }
         ears.onText = { [weak self] text in
             guard let self else { return }
-            if let hook = self.earsHook { hook(text) } else { self.input(.heardOnMac(text)) }
+            if let hook = self.earsHook { hook(text) } else { self.input(.heard(text)) }
         }
         ears.onProblem = { [weak self] why in
             Log.info("ears", why)
             self?.blocker = why
         }
-        network.pathUpdateHandler = { @Sendable [weak self] path in
-            Task { @MainActor in
-                guard let self else { return }
-                self.online = path.status == .satisfied
-                Log.info("app", self.online ? "online" : "offline")
-                self.updateVoice()
-            }
-        }
-        network.start(queue: .main)
         wire(audio)
     }
 
     var now: Double { Date().timeIntervalSince(started) }
 
     private func wire(_ a: AudioEngine) {
-        a.onDrained = { [weak self] in self?.input(.playbackDrained) }
+        a.onDrained = { [weak self] in
+            // only when every line has been spoken, not just the one that was playing
+            guard let self, self.lines.isEmpty, !self.rendering else { return }
+            self.input(.playbackDrained)
+        }
         a.onMic = { [weak self] pcm, buffer in
             Task { @MainActor in self?.mic(pcm, buffer) }
         }
@@ -192,6 +188,7 @@ final class Conductor {
         Log.info("audio", "engine started, echo cancellation \(audio.echoCancelling ? "on" : "off")")
         await ears.start()
         Log.info("ears", ears.listening ? "listening for his name" : "not listening")
+        await loadVoice()
         if let path = ProcessInfo.processInfo.environment["JARVIS_TEST_SPEECH"] {
             try? await Task.sleep(for: .seconds(3))
             do { try audio.inject(URL(fileURLWithPath: path)); Log.info("test", "speech played into the microphone path") }
@@ -203,11 +200,10 @@ final class Conductor {
                let heard = ProcessInfo.processInfo.environment["JARVIS_TEST_HEARD"] {
                 try? await Task.sleep(for: .seconds(2.5))
                 Log.info("test", "speech recognition isn't permitted on this machine; using the test transcript")
-                input(.heardOnMac(heard))
+                input(.heard(heard))
             }
         }
         if settings.muted { input(.mute(true)) }
-        updateVoice()
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tickFrame() }
         }
@@ -225,7 +221,6 @@ final class Conductor {
 
     func stop() {
         timer?.invalidate()
-        live.disconnect()
         brain.shutdown()
         audio.stop()
     }
@@ -245,88 +240,95 @@ final class Conductor {
         input(.mute(on))
     }
 
-    func keyChanged() { updateVoice() }
-
-    /// The Gemini voice needs a key and the internet; without them he answers in the Mac's own voice.
-    private func updateVoice() {
-        let hasKey = settings.geminiKey != nil
-        c.voiceAvailable = hasKey && online
-        if !hasKey { blocker = "Add your free Gemini key in Settings for his natural voice. Until then he uses the Mac's own." }
-        else if blocker?.hasPrefix("Add your free Gemini key") == true { blocker = nil }
+    /// Loads his voice (Kokoro) if it's downloaded; otherwise he uses the Mac's own voice.
+    func loadVoice() async {
+        if let why = await kokoro.load() {
+            Log.info("voice", "Kokoro not ready (\(why)); using the Mac's voice")
+            if !Kokoro.Model.installed { blocker = "Download his voice in Settings. Until then he uses the Mac's own." }
+        } else {
+            Log.info("voice", "Kokoro ready (\(settings.voice))")
+            kokoroReady = true
+            if blocker?.hasPrefix("Download his voice") == true { blocker = nil }
+        }
     }
 
     // MARK: The loop
 
     private func input(_ i: Conversation.Input) {
-        if case .heardOnMac = i, c.phase == .standby || c.phase == .off { woke = true }
-        let before = c.inConversation
         let was = c.phase
         let effects = c.handle(i, now: now)
         Self.log(i)
+        // what the ears hear is logged only while you're talking to him, never what's said nearby
+        if case .heard(let t) = i, was == .listening || c.phase == .listening { Log.info("ears", "heard: \(t)") }
         if c.phase != was { Log.info("state", "\(Look.word(c.phase))") }
         for e in effects { perform(e) }
-        // online, the voice hears the request itself: start the ears afresh so the same "Jarvis"
-        // isn't heard twice. Offline, the ears must keep listening to hear the rest of the request.
-        if case .heardOnMac = i, c.inConversation, !before, c.voiceAvailable { refreshEars() }
-        if before, !c.inConversation { refreshEars() }
         publish()
     }
 
     private func perform(_ e: Conversation.Effect) {
         switch e {
-        case .connectLive(let resume):
-            Log.info("voice", resume == nil ? "connecting" : "resuming")
-            guard let key = settings.geminiKey else {
-                input(.liveClosed(reason: "Add your free Gemini key in Settings so he can talk."))
-                return
-            }
-            let setup = Live.Setup(voice: settings.voice, languageCode: "en-GB",
-                                   instruction: settings.character.voice(now: Date()),
-                                   tools: Conversation.voiceTools, resumeHandle: resume, options: settings.voiceOptions)
-            live.connect(key: key, setup: setup)
-        case .disconnectLive:
-            live.disconnect()
-        case .voice(let m):
-            live.send(m)
-        case .streamMic(let on):
-            if on, woke {
-                // "Jarvis, …" arrives whole: start with the last few seconds
-                let pre = audio.recent(2.5)
-                if !pre.isEmpty { live.sendAudio(pre) }
-            }
-            woke = false
-        case .play(let pcm):
-            audio.play(pcm)
-        case .stopPlayback:
-            audio.stopPlayback()
         case .startJob(let id, let request):
             Log.info("brain", "\(id) asked: \(request)")
             brain.submit(id: id, request: request)
         case .cancelJob(let id):
             brain.cancel(id: id)
-        case .handsCall(let id, let name, let args):
-            Log.info("voice", "quick \(name)")
-            Task {
-                let reply = await hands.run(name, args)
-                Log.info("hands", "\(name): \(reply.isError ? "problem: " : "")\(reply.text.prefix(200))")
-                input(.handsResult(id: id, reply: reply))
-            }
-        case .speakLocally(let line):
-            Log.info("said", line)
-            Task {
-                let pcm = await localVoice.render(line)
-                if pcm.isEmpty { input(.playbackDrained) } else { audio.play(pcm) }
-            }
+        case .say(let line):
+            speak(line)
+        case .stopSpeaking:
+            stopSpeaking()
+        case .freshEars:
+            refreshEars()
         }
     }
 
-    /// Microphone audio: to the ears always (for his name), to the voice only in a conversation.
+    // MARK: His voice
+
+    private func speak(_ line: String) {
+        Log.info("said", line)
+        lines.append(line)
+        pumpSpeech()
+    }
+
+    /// Renders the next line (while the one before it plays) and queues it to play.
+    private func pumpSpeech() {
+        guard !rendering, !lines.isEmpty else { return }
+        rendering = true
+        let line = lines.removeFirst()
+        let generation = speechGeneration
+        Task {
+            let pcm = await render(line)
+            guard generation == speechGeneration else { return }      // stopped meanwhile
+            rendering = false
+            if !pcm.isEmpty { audio.play(pcm) }
+            if lines.isEmpty, !audio.isPlaying { input(.playbackDrained) }
+            pumpSpeech()
+        }
+    }
+
+    /// One line as 24 kHz 16-bit PCM: Kokoro, or the Mac's own voice if Kokoro isn't ready.
+    func render(_ line: String) async -> Data {
+        if kokoro.ready {
+            let started = Date()
+            let samples = await kokoro.speak(line, voice: Kokoro.voice(named: settings.voice).id, speed: Float(settings.speed))
+            if !samples.isEmpty {
+                Log.info("voice", String(format: "rendered %.1f s in %.2f s", Double(samples.count) / Double(Speech.outputRate), Date().timeIntervalSince(started)))
+                return PCM.int16(samples)
+            }
+        }
+        return await localVoice.render(line)
+    }
+
+    private func stopSpeaking() {
+        speechGeneration += 1
+        lines = []
+        rendering = false
+        audio.stopPlayback()
+    }
+
+    /// Microphone audio goes to the ears (on the Mac, never anywhere else).
     private func mic(_ pcm: Data, _ buffer: AVAudioPCMBuffer) {
+        guard !settings.muted else { return }
         ears.feed(buffer)
-        guard c.inConversation, live.isOpen, !settings.muted else { return }
-        // without echo cancellation he'd hear himself: don't send while he's speaking
-        if !audio.echoCancelling && audio.isPlaying { return }
-        live.sendAudio(pcm)
     }
 
     private func tickFrame() {
@@ -340,13 +342,16 @@ final class Conductor {
         if !c.inConversation, ears.due { refreshEars() }
     }
 
+    @ObservationIgnored private var refreshAgain = false
+
+    /// A new stretch of recognition. Asked for while one is starting, it starts once more after.
     private func refreshEars() {
-        Log.info("ears", "refresh")
-        guard !refreshing else { return }
+        guard !refreshing else { refreshAgain = true; return }
         refreshing = true
         Task {
             await ears.refresh()
             refreshing = false
+            if refreshAgain { refreshAgain = false; refreshEars() }
         }
     }
 
@@ -363,22 +368,9 @@ final class Conductor {
     /// The log: what was heard and done, never audio or keys.
     static func log(_ i: Conversation.Input) {
         switch i {
-        case .heardOnMac: break
+        case .heard: break
         case .typed(let t): Log.info("typed", t)
-        case .live(let e):
-            switch e {
-            case .ready: Log.info("voice", "ready")
-            case .heard(let t): Log.info("heard", t)
-            case .said(let t): Log.info("said", t)
-            case .interrupted: Log.info("voice", "interrupted")
-            case .turnComplete: Log.info("voice", "turn complete")
-            case .toolCall(let call): Log.info("voice", "tool \(call.name): \(call.args["request"]?.string ?? "")")
-            case .toolCancelled(let ids): Log.info("voice", "cancelled \(ids.joined(separator: ","))")
-            case .goAway(let s): Log.info("voice", "going away in \(s.map { String($0) } ?? "?") s")
-            case .resumable: Log.info("voice", "resumable")
-            default: break
-            }
-        case .liveClosed(let why): Log.info("voice", "closed\(why.map { ": \($0)" } ?? "")")
+        case .summon: Log.info("voice", "shortcut")
         case .brain(let id, let e):
             switch e {
             case .started(_, let model): Log.info("brain", "\(id) started (\(model ?? "default model"))")
@@ -391,8 +383,6 @@ final class Conductor {
         case .playbackDrained, .tick: break
         case .hush: Log.info("voice", "stopped by you")
         case .announce(let note): Log.info("voice", "telling you: \(note)")
-        case .summon: Log.info("voice", "shortcut")
-        case .handsResult: break
         case .mute(let on): Log.info("mic", on ? "off" : "on")
         }
     }

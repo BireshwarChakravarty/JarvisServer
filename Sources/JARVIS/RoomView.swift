@@ -249,7 +249,7 @@ struct Status: View {
 
     var body: some View {
         let t = look.theme
-        let voice = conductor.settings.geminiKey == nil ? ("Mac voice", t.c(\.dim)) : ("Gemini", t.c(\.him))
+        let voice = conductor.kokoroReady ? (conductor.settings.voice, t.c(\.him)) : ("Mac voice", t.c(\.dim))
         let brain = Brain.claudePath() == nil ? ("Not installed", t.c(\.problem)) : ("Claude Code", t.c(\.him))
         let mic = conductor.settings.muted ? ("Off", t.c(\.dim)) : (conductor.echoCancelling ? "On · echo-free" : "On", t.c(\.him))
         Grid(alignment: .trailing, horizontalSpacing: 10, verticalSpacing: 6) {

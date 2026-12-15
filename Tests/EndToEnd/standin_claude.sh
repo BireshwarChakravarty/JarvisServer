@@ -16,6 +16,7 @@ while IFS= read -r line; do
     echo >> "${STANDIN_ARGS:-/tmp/standin-claude-args}.mcp"
   fi
   echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"It is "}},"parent_tool_use_id":null}'
+  echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"17:10."}},"parent_tool_use_id":null}'
   sleep 0.5
   echo '{"type":"result","subtype":"success","is_error":false,"result":"It is 17:10.","session_id":"standin"}'
 done

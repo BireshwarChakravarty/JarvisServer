@@ -22,7 +22,7 @@ final class LocalVoice {
     func render(_ text: String) async -> Data {
         let u = AVSpeechUtterance(string: text)
         u.voice = Self.best
-        let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(Live.outputRate), channels: 1, interleaved: false)!
+        let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(Speech.outputRate), channels: 1, interleaved: false)!
         // the synthesiser calls back on its own thread, one buffer at a time, then once with an empty one
         final class Collected: @unchecked Sendable {
             let lock = NSLock()
