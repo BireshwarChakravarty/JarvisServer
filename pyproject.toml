@@ -1,0 +1,95 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jarvis"
+version = "2.1.0"
+description = "J.A.R.V.I.S. — a voice-first, camera-aware AI assistant for your Mac"
+requires-python = ">=3.12"
+readme = { text = "JARVIS for macOS.", content-type = "text/plain" }
+
+[project.scripts]
+jarvis = "jarvis.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+jarvis = ["config/*.yaml", "hud/static/**/*", "voice/voices/*.wav", "_version.txt", "_build.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+# The Mac app, built with Briefcase (the same tool and version the 2.0 builds used). The versions are
+# the ones JARVIS 2.0.39 shipped with, which were known to work together.
+[tool.briefcase]
+project_name = "JARVIS"
+bundle = "com.jarvisassistant"
+version = "2.1.0"
+url = "https://github.com/BireshwarChakravarty/JarvisServer"
+license.text = "Proprietary"
+author = "JARVIS"
+author_email = "jarvis@localhost"
+
+[tool.briefcase.app.jarvis]
+formal_name = "JARVIS"
+description = "J.A.R.V.I.S. — a voice-first, camera-aware AI assistant for your Mac"
+long_description = "A voice-first AI assistant that lives on your Mac."
+sources = ["src/jarvis"]
+icon = "resources/jarvis"
+requires = [
+    "anthropic==2.8.0",
+    "numpy==2.5.4",
+    "fastapi==0.163.0",
+    "uvicorn[standard]==0.54.0",
+    "httpx==0.28.1",
+    "requests==2.34.2",
+    "websockets==17.4",
+    "pywebview==6.2.1",
+    "pyyaml==6.0.3",
+    "python-dotenv==1.2.4",
+    "psutil==7.2.2",
+    "cryptography==50.0.2",
+    "pillow==13.0.0",
+    "sounddevice==0.5.6",
+    "miniaudio==1.73",
+    "webrtcvad-wheels==2.0.14.post1",
+    "pynput==1.8.2",
+    "onnxruntime==1.23.2",
+    "openwakeword==0.6.0",
+    "faster-whisper==1.2.1",
+    "kokoro-onnx==0.6.1",
+    "mlx==0.32.4",
+    "mlx-audio==0.6.7",
+    "opencv-contrib-python==5.0.0.93",
+    "mediapipe==1.2.3",
+    "google-genai==3.6.1",
+]
+
+[tool.briefcase.app.jarvis.macOS]
+universal_build = false
+min_os_version = "14.0"
+requires = [
+    "pyobjc-core==13.0",
+    "pyobjc-framework-Cocoa==13.0",
+    "pyobjc-framework-Quartz==13.0",
+    "pyobjc-framework-AVFoundation==13.0",
+    "pyobjc-framework-CoreAudio==13.0",
+    "pyobjc-framework-EventKit==13.0",
+    "pyobjc-framework-Contacts==13.0",
+    "pyobjc-framework-ApplicationServices==13.0",
+    "pyobjc-framework-ServiceManagement==13.0",
+    "pyobjc-framework-Vision==13.0",
+    "pyobjc-framework-CoreML==13.0",
+    "pyobjc-framework-Security==13.0",
+]
+permission.camera = "JARVIS recognises you, greets you when you sit down, reads your hand gestures and answers “what am I holding?”."
+permission.microphone = "JARVIS listens for “Hey Jarvis” and your voice commands. Audio is processed on this Mac."
+info.NSAppleEventsUsageDescription = "JARVIS controls apps like Music, Messages, Notes and Finder when you ask him to."
+info.NSCalendarsUsageDescription = "JARVIS reads your agenda for briefings and adds events you ask for."
+info.NSCalendarsFullAccessUsageDescription = "JARVIS reads your agenda for briefings and adds events you ask for."
+info.NSRemindersUsageDescription = "JARVIS reads and creates reminders for you."
+info.NSRemindersFullAccessUsageDescription = "JARVIS reads and creates reminders for you."
+info.NSContactsUsageDescription = "JARVIS looks up people when you ask him to message them."
+info.LSApplicationCategoryType = "public.app-category.productivity"
