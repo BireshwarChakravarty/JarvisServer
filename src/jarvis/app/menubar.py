@@ -90,9 +90,9 @@ def install(actions: dict) -> None:
         button.setToolTip_("JARVIS")
 
         menu = AppKit.NSMenu.alloc().init()
-        from jarvis import version
+        from jarvis import display_version
 
-        info = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(f"JARVIS {version()}", None, "")
+        info = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(f"JARVIS {display_version()}", None, "")
         info.setEnabled_(False)                      # which release is running, at a glance
         menu.addItem_(info)
         menu.addItem_(AppKit.NSMenuItem.separatorItem())

@@ -259,7 +259,7 @@ class AmbiguousChat(WhatsAppError):
 
 
 def find_chat(name: str, path: Path | None = None) -> dict | None:
-    """The chat best matching a name ('Pepper', 'mum', 'the family group')."""
+    """The chat best matching a name ('Priya', 'mum', 'the family group')."""
     want = re.sub(r"(?i)^(the|my)\s+|\s+(group|chat)$", "", (name or "").strip())
     with _Snapshot(path) as con:
         scored = []
@@ -461,7 +461,7 @@ def _composer_text() -> str | None:
 
 # ── a sample database, for the self-test and the tests ──────────────────
 def make_sample(folder: Path, now: dt.datetime | None = None) -> Path:
-    """A ChatStorage.sqlite shaped like WhatsApp's: Pepper (2 unread), a family group (3 unread,
+    """A ChatStorage.sqlite shaped like WhatsApp's: Priya (2 unread), a family group (3 unread,
     two senders), Happy (read), a status update row and an archived chat."""
     now = now or dt.datetime.now(dt.UTC)
     folder.mkdir(parents=True, exist_ok=True)
@@ -481,9 +481,9 @@ def make_sample(folder: Path, now: dt.datetime | None = None) -> Path:
     """)
     t = lambda mins: (now - dt.timedelta(minutes=mins) - EPOCH).total_seconds()
     con.executemany("INSERT INTO ZWACHATSESSION VALUES (?,?,?,?,?,?,?,?,?,?)", [
-        (1, 1, 0, 0, 0, PERSON, 2, t(5), "447700900123@s.whatsapp.net", "Pepper Potts"),
-        (2, 1, 0, 0, 0, GROUP, 3, t(2), "120363000000@g.us", "Stark Family"),
-        (3, 1, 0, 0, 0, PERSON, 0, t(60), "447700900456@s.whatsapp.net", "Happy Hogan"),
+        (1, 1, 0, 0, 0, PERSON, 2, t(5), "447700900123@s.whatsapp.net", "Priya Shah"),
+        (2, 1, 0, 0, 0, GROUP, 3, t(2), "120363000000@g.us", "The Family"),
+        (3, 1, 0, 0, 0, PERSON, 0, t(60), "447700900456@s.whatsapp.net", "Jordan Lee"),
         (4, 1, 0, 0, 0, STATUS, 4, t(1), "status@broadcast", ""),
         (5, 1, 1, 0, 0, PERSON, 1, t(30), "447700900789@s.whatsapp.net", "Old Newsletter"),
     ])

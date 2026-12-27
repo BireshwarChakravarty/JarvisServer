@@ -323,8 +323,8 @@ def make_sample(folder: Path, now: dt.datetime | None = None) -> Path:
         con.execute(q)
     t = int((now - dt.timedelta(hours=1)).timestamp())
     con.executemany("INSERT INTO Account VALUES (?,?,?,?)", [
-        ("acc1", json.dumps({"emailAddress": "tony@stark.com"}), "acc1", "tony@stark.com"),
-        ("acc2", json.dumps({"emailAddress": "tony@gmail.com"}), "acc2", "tony@gmail.com")])
+        ("acc1", json.dumps({"emailAddress": "sam@example.com"}), "acc1", "sam@example.com"),
+        ("acc2", json.dumps({"emailAddress": "sam.home@example.com"}), "acc2", "sam.home@example.com")])
     con.executemany("INSERT INTO Folder (id, accountId, path, role) VALUES (?,?,?,?)",
                     [("f-in", "acc1", "INBOX", "inbox"), ("f-ar", "acc1", "Archive", "archive"),
                      ("f-all", "acc2", "[Gmail]/All Mail", "all")])
@@ -345,14 +345,14 @@ def make_sample(folder: Path, now: dt.datetime | None = None) -> Path:
         if body:
             con.execute("INSERT INTO MessageBody VALUES (?, ?)", (mid, body))
 
-    msg("m1", "acc1", "t1", ("Pepper Potts", "pepper@stark.com"), "Can you approve the contract today?",
+    msg("m1", "acc1", "t1", ("Priya Shah", "priya@example.com"), "Can you approve the contract today?",
         "The board needs it signed by 5pm.", starred=1,
-        body="<html><body><p>Hi Tony,</p><p>The board needs it <b>signed by 5pm</b>.</p></body></html>")
+        body="<html><body><p>Hi Sam,</p><p>The board needs it <b>signed by 5pm</b>.</p></body></html>")
     msg("m2", "acc2", "t2", ("Deals", "newsletter@shop.com"), "50% off everything", "Sale ends Sunday", lists=True,
         cats=("l-in", "f-all"))
-    msg("m3", "acc1", "t3", ("Happy Hogan", "happy@stark.com"), "Car's ready", "Downstairs", unread=0)
+    msg("m3", "acc1", "t3", ("Jordan Lee", "jordan@example.com"), "Car's ready", "Downstairs", unread=0)
     msg("m4", "acc1", "t4", ("Rhodey", "rhodey@af.mil"), "Archived thread", "old", cats=("f-ar",))
-    msg("m5", "acc1", "t5", ("Tony", "tony@stark.com"), "Unsent draft", "draft", draft=1)
+    msg("m5", "acc1", "t5", ("Sam", "sam@example.com"), "Unsent draft", "draft", draft=1)
     con.commit()
     con.close()
     return path

@@ -13,7 +13,7 @@
     const parts = new Intl.DateTimeFormat([], JarvisClock.options({ hour: JarvisClock.get() ? "2-digit" : "numeric", minute: "2-digit" })).formatToParts(d);
     const hm = parts.filter((p) => p.type !== "dayPeriod").map((p) => p.value).join("").trim();
     const period = (parts.find((p) => p.type === "dayPeriod") || {}).value || "";
-    $("time").innerHTML = `${hm}<span class="sec">${String(d.getSeconds()).padStart(2, "0")}</span>` +
+    $("time").innerHTML = `${hm.replace(/:/g, '<span class="colon">:</span>')}<span class="sec">${String(d.getSeconds()).padStart(2, "0")}</span>` +
       (period ? `<span class="ampm">${period}</span>` : "");
     $("date").textContent = d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
     $("salute").textContent = `${partOfDay(d.getHours())}${owner ? ", " + owner : ""}.`;
@@ -23,8 +23,8 @@
 
   /* ───────────── state ───────────── */
   const STATUS = {
-    booting: "Initialising", idle: "Standby", listening: "Listening", transcribing: "Processing",
-    thinking: "Thinking", working: "Executing", speaking: "Speaking", error: "Fault", muted: "Microphone muted",
+    booting: "Starting up", idle: "Say “Hey Jarvis”", listening: "Listening", transcribing: "Hearing you",
+    thinking: "Thinking", working: "Working", speaking: "Speaking", error: "Something went wrong", muted: "Microphone muted",
   };
   function setState(s) {
     state = s;
@@ -211,9 +211,10 @@
       const left = Math.max(0, Math.round(a.when - now));
       const li = document.createElement("li");
       const c = document.createElement("span"); c.className = "c";
-      c.textContent = left >= 3600
+      const shown = left >= 3600
         ? JarvisClock.time(a.when * 1000)
         : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+      c.innerHTML = shown.replace(/:/g, '<span class="colon">:</span>');
       const n = document.createElement("span"); n.textContent = a.message;
       li.append(n, c); ul.appendChild(li);
     });
@@ -405,6 +406,7 @@
     switch (e.type) {
       case "hello":
         owner = e.owner || ""; tick();
+        document.body.classList.toggle("vitals", !!e.vitals);
         (e.history || []).forEach((h) => handle({ ...h, replay: true }));
         setProtocols(e.protocols);
         if (e.camera) startCamera();
@@ -413,13 +415,15 @@
         break;
       case "boot":
         if (!booted) $("bootline").textContent = e.message;
-        if (!e.replay) activityRow("sys", e.message);
+        // start-up steps show on the start-up line only; a problem stays in Activity, where it can be fixed
+        if (!e.replay && e.ok === false) activityRow("sys", e.message);
         break;
       case "capabilities":
         if (e.camera) startCamera();
         else if (e.camera === false) {   // say why, and offer the fix, instead of a dead end
           $("optics-msg").textContent = "Camera unavailable";
           $("optics-fix").hidden = false;
+          $("optics").classList.add("problem");
         }
         break;
       case "state": setState(e.state); if (e.state !== "booting") setTimeout(finishBoot, 1200); break;
@@ -506,9 +510,9 @@
   /* ───────────── demo mode: /?demo previews the HUD without a backend ───────────── */
   function runDemo() {
     $("link").classList.add("up"); $("link-text").textContent = "Demo";
-    owner = "Tony"; tick();
-    ["Core online · 44 abilities", "Voice synthesis · kokoro-mlx", "Speech recognition · mlx", "Wake word · Hey Jarvis",
-      "Optical sensors online", "Facial recognition · tracking Tony", "Neural link · claude-opus-5-5"]
+    owner = "Sam"; tick();
+    ["Starting up · 44 things I can do", "Voice: Kokoro", "Hearing: Parakeet", "Listening for “Hey Jarvis”",
+      "Camera on", "Recognises you", "Mind: Claude (your plan)"]
       .forEach((m, i) => setTimeout(() => handle({ type: "boot", message: m, ok: true }), 260 * i));
     const at = (mins) => new Date(Date.now() + mins * 60e3);
     const span = (a, b) => `${JarvisClock.time(at(a))} – ${JarvisClock.time(at(b))}`;
@@ -517,12 +521,12 @@
       setWeather({ temperature: 14, condition: "partly cloudy", code: 2, is_day: true, high: 17, low: 9, rain_chance_12h: 20, location: "London, United Kingdom" });
       handle({ type: "agenda", events: [
         { title: "Stand-up with R&D", time: span(-150, -135), start: at(-150).toISOString(), end: at(-135).toISOString() },
-        { title: "Suit telemetry review", time: span(-20, 25), start: at(-20).toISOString(), end: at(25).toISOString() },
-        { title: "Lunch with Pepper", time: span(55, 115), start: at(55).toISOString(), end: at(115).toISOString() },
-        { title: "Board call — Stark Industries", time: span(210, 270), start: at(210).toISOString(), end: at(270).toISOString() },
+        { title: "Design review", time: span(-20, 25), start: at(-20).toISOString(), end: at(25).toISOString() },
+        { title: "Lunch with Priya", time: span(55, 115), start: at(55).toISOString(), end: at(115).toISOString() },
+        { title: "Board call — Northwind", time: span(210, 270), start: at(210).toISOString(), end: at(270).toISOString() },
       ] });
       handle({ type: "alarms", alarms: [{ message: "Tea", when: Date.now() / 1000 + 244 }] });
-      setProtocols([{ name: "work_mode", pinned: true }, { name: "house_party_protocol", pinned: true }, { name: "wind_down", pinned: true },
+      setProtocols([{ name: "work_mode", pinned: true }, { name: "party_mode", pinned: true }, { name: "wind_down", pinned: true },
         { name: "good_night", pinned: true }, { name: "morning_protocol", description: "Ease into the day with a proper briefing." },
         { name: "meeting_mode", description: "Quiet the Mac and brief you on the next meeting." },
         { name: "focus_sprint", description: "Twenty-five minutes of deep work, then I'll call time." },
@@ -534,8 +538,8 @@
     const script = [
       [3000, { type: "state", state: "thinking" }],
       [4200, { type: "state", state: "speaking" }],
-      [4300, { type: "reply", text: "Good afternoon, Tony. Fourteen degrees and partly cloudy in London." }],
-      [7600, { type: "reply", text: "Your telemetry review runs another twenty five minutes, then lunch with Pepper." }],
+      [4300, { type: "reply", text: "Good afternoon, Sam. Fourteen degrees and partly cloudy in London." }],
+      [7600, { type: "reply", text: "Your design review runs another twenty-five minutes, then lunch with Priya." }],
       [11200, { type: "reply", text: "What shall we tackle next?" }],
       [13200, { type: "state", state: "listening" }],
       [15200, { type: "transcript", text: "Engage work mode, and tell me what's on my screen." }],
@@ -545,7 +549,7 @@
       [17000, { type: "tool", name: "look_at_screen", status: "start", args: {} }],
       [17700, { type: "tool", name: "look_at_screen", status: "done", ms: 640, summary: "Screenshot of the user's screen" }],
       [18200, { type: "state", state: "speaking" }],
-      [18300, { type: "reply", text: "Work mode engaged. Xcode is showing a failed build: SuitTelemetry.swift is missing an import of Combine." }],
+      [18300, { type: "reply", text: "Work mode engaged. Xcode is showing a failed build: Checkout.swift is missing an import of Combine." }],
       [24500, { type: "state", state: "idle" }],
     ];
     const play = () => script.forEach(([ms, ev]) => setTimeout(() => handle(ev), ms));

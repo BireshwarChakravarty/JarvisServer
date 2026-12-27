@@ -5,7 +5,7 @@
 # ──────────────────────────────────────────────────────────────────────────
 
 owner:
-  name: "Tony"             # your first name
+  name: ""                 # your first name (setup asks)
   title: "sir"             # how JARVIS addresses you: sir / ma'am / boss / your name
   timezone: ""             # IANA name, e.g. "Asia/Kolkata". Empty = system timezone.
 
@@ -92,6 +92,7 @@ greeting:
 app:
   theme: arc               # arc (Arc Reactor), dot (Dot Matrix), glass (Midnight Glass) or stark
   clock_24h: true          # true: 13:05 (the default) · false: 1:05 PM · null: follow the Mac's 24-hour time setting
+  vitals: false            # CPU, memory, disk, network and battery meters in a corner of the window
   mini_panel: true         # a floating mini JARVIS while the window is minimised, closed or hidden
   mini_hide_when_idle: true  # it appears only while he listens, thinks or speaks, then fades away
   mini_position: null      # remembered after you drag it
@@ -109,7 +110,8 @@ hud:
 safety:
   confirm_risky_actions: true  # JARVIS asks before sending messages, running shell, etc.
   allow_shell: true
-  shell_allowlist: []          # e.g. ["git", "brew", "ls"]. Empty = any command (still confirmed)
+  shell_allowlist: [ls, pwd, date, df, du, uptime, sw_vers, pmset, mdfind, open, git, brew]
+                               # commands he may run (each still confirmed); [] = any command
 
 # Extra tools via Model Context Protocol servers (stdio). Example:
 # mcp_servers:

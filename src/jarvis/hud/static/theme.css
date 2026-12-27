@@ -134,3 +134,15 @@
 :root.theme-switching, :root.theme-switching * {
   transition: background-color 0.5s ease, color 0.5s ease, border-color 0.5s ease, fill 0.5s ease !important;
 }
+
+/* Dot Matrix: the clock's colon as two lit pixels (the dot face draws its own colon with a bar through it) */
+:root[data-theme="dot"] .timers .c .colon { display: inline-block; position: relative; width: 0.34em; height: 0.7em; -webkit-text-fill-color: transparent; }
+:root[data-theme="dot"] .timers .c .colon::before, :root[data-theme="dot"] .timers .c .colon::after {
+  content: ""; position: absolute; left: 0.1em; width: 0.13em; height: 0.13em; background: currentColor; }
+:root[data-theme="dot"] .timers .c .colon::before { top: 0.14em; }
+:root[data-theme="dot"] .timers .c .colon::after { top: 0.46em; }
+:root[data-theme="dot"] .time .colon { display: inline-block; position: relative; width: 0.34em; height: 0.7em; -webkit-text-fill-color: transparent; }
+:root[data-theme="dot"] .time .colon::before, :root[data-theme="dot"] .time .colon::after {
+  content: ""; position: absolute; left: 0.1em; width: 0.13em; height: 0.13em; background: currentColor; }
+:root[data-theme="dot"] .time .colon::before { top: 0.24em; }
+:root[data-theme="dot"] .time .colon::after { top: 0.56em; }

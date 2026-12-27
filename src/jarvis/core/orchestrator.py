@@ -127,7 +127,7 @@ class Jarvis:
         bus.bind(self.loop)
         bus.emit("state", state="booting")
         cfg = self.cfg
-        self.boot(f"J.A.R.V.I.S. core online · {len(registry)} abilities registered")
+        self.boot(f"Starting up · {len(registry)} things I can do")
 
         # Voice
         if cfg.get("voice.enabled", True) and not self.headless:
@@ -137,7 +137,7 @@ class Jarvis:
 
             self.speaker = Speaker(SilentTTS())
             self.speaker.start()
-            self.boot("Voice disabled — text mode", None)
+            self.boot("Voice off: typing only", None)
 
         # Vision
         if cfg.get("vision.enabled", True) and not self.headless:
@@ -151,7 +151,7 @@ class Jarvis:
             n = await self.mcp.start()
             self.brain.extra_tools = self.mcp.tools
             self.brain.extra_handlers = self.mcp.handlers
-            self.boot(f"MCP bridge: {n} external tools", n > 0)
+            self.boot(f"Connected apps: {n} extra tools", n > 0)
 
         import os
 
@@ -161,7 +161,7 @@ class Jarvis:
         self.capabilities["brain"] = {
             "anthropic": cfg.get("brain.model"), "claude-code": "Claude plan (Claude Code)",
             "codex": "ChatGPT plan (Codex)", "ollama": "ollama"}.get(provider, provider)
-        self.boot(f"Neural link: {self.capabilities['brain']}" + ("" if has_key else " (no API key found)"), True)
+        self.boot(f"Mind: {self.capabilities['brain']}" + ("" if has_key else " (no API key found)"), True)
         self.scheduler.restore()
         bus.emit("capabilities", **self.capabilities)
         self.ready.set()
@@ -191,10 +191,10 @@ class Jarvis:
         if cfg.get("voice.spoken_acks", True):
             self.speaker.prepare(self.ack_phrases())     # ready to say instantly
         self.capabilities.update(tts=backend.name, wake_word=wake_ok, stt=stt_name)
-        self.boot(f"Voice synthesis: {backend.name}", backend.name != "silent")
+        self.boot(f"Voice: {backend.name}" if backend.name != "silent" else "Voice: unavailable", backend.name != "silent")
         spawn(self.upgrade_voice())       # the natural voice, once downloaded and proven fast enough here
-        self.boot(f"Speech recognition: {stt_name or 'unavailable'}", bool(stt_name))
-        self.boot("Wake word: 'Hey Jarvis'" if wake_ok else "Wake word: transcript fallback", wake_ok)
+        self.boot(f"Hearing: {stt_name or 'unavailable'}", bool(stt_name))
+        self.boot("Listening for “Hey Jarvis”" if wake_ok else "Wake word: listening by transcript instead", wake_ok)
         self.vad = VAD()
         if cfg.get("voice.smart_turn", True):
             from jarvis.voice.turn import TurnDetector
@@ -215,7 +215,7 @@ class Jarvis:
             self.mic = Microphone(cfg.get("voice.input_device"), voiceio=self.voiceio)
             self.mic.start(self.loop)
             self.capabilities["microphone"] = True
-            self.boot("Microphone array online")
+            self.boot("Microphone on")
         except Exception as exc:
             self.mic = None
             self.capabilities["microphone"] = False
@@ -311,9 +311,9 @@ class Jarvis:
         ok = await asyncio.to_thread(self.camera.start)
         self.capabilities["camera"] = ok
         if not ok:
-            self.boot(f"Optical sensors offline: {self.camera.error}", False)
+            self.boot(f"Camera unavailable: {self.camera.error}", False)
             return
-        self.boot("Optical sensors online")
+        self.boot("Camera on")
         self.ctx.camera = self.camera
         owner = cfg.get("owner.name", "owner")
         if cfg.get("vision.face_recognition", True):
@@ -339,7 +339,7 @@ class Jarvis:
                 self.camera.add_processor(face_proc)
                 enrolled = owner in self.faces.known
                 self.capabilities["faces"] = True
-                self.boot(f"Facial recognition: {'tracking ' + owner if enrolled else 'online (run `jarvis enroll`)'}",
+                self.boot("Recognises your face" if enrolled else "Face not learned yet: Settings, Let me learn your face",
                           enrolled or None)
         if cfg.get("vision.gestures", True):
             self.gestures = GestureEngine(cfg.models_dir, self._on_gesture_thread, on_motion=self._on_motion_thread,

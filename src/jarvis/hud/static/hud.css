@@ -363,3 +363,8 @@ body.unattended .zone .optics { opacity: 1; }
 
 /* `hidden` always wins: layout rules like `display: grid` must never resurrect a hidden element */
 [hidden] { display: none !important; }
+
+/* Build 1: a calmer room. The camera panel shows only when the camera is on (or needs fixing), and the
+   system meters only when asked for (app.vitals in Settings). */
+.optics:not(.live):not(.problem) { display: none; }
+body:not(.vitals) #vitals { display: none; }

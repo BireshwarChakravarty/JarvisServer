@@ -557,8 +557,8 @@
     window.__handle = handle;
     const at = (m) => new Date(Date.now() + m * 60e3).toISOString();
     handle({ type: "weather", temperature: 24, condition: "Sunny" });
-    handle({ type: "agenda", events: [{ title: "Board call — Stark Industries", start: at(40), end: at(100) }] });
-    handle({ type: "protocols", items: ["work_mode", "house_party_protocol", "wind_down", "good_night", "morning_protocol",
+    handle({ type: "agenda", events: [{ title: "Board call — Northwind", start: at(40), end: at(100) }] });
+    handle({ type: "protocols", items: ["work_mode", "party_mode", "wind_down", "good_night", "morning_protocol",
       "meeting_mode", "focus_sprint", "movie_night", "lockdown"].map((name) => ({ name })) });
     handle({ type: "transcript", text: "What's the weather tomorrow?" });
     handle({ type: "speaking", text: "Twenty-four and sunny in New Delhi tomorrow, sir, with a slight chance of rain after six.", duration: 6 });

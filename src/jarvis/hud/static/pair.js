@@ -82,8 +82,8 @@
 
   // demo data for screenshots without a running JARVIS
   function demo(path) {
-    if (path === "/api/remote") return Promise.resolve({ enabled: true, running: true, host: "Tonys-Mac-mini.local",
-      url: "http://Tonys-Mac-mini.local:7778/remote#pair=demo-code-0123456789", ip_url: "http://192.168.1.20:7778/remote#pair=x", anywhere: new URLSearchParams(location.search).has("away") ? { available: true, host: "tonys-mac-mini.tail1234.ts.net", url: "http://tonys-mac-mini.tail1234.ts.net:7778/remote#pair=demo" } : { available: false },
+    if (path === "/api/remote") return Promise.resolve({ enabled: true, running: true, host: "Sams-Mac-mini.local",
+      url: "http://Sams-Mac-mini.local:7778/remote#pair=demo-code-0123456789", ip_url: "http://192.168.1.20:7778/remote#pair=x", anywhere: new URLSearchParams(location.search).has("away") ? { available: true, host: "sams-mac-mini.tail1234.ts.net", url: "http://sams-mac-mini.tail1234.ts.net:7778/remote#pair=demo" } : { available: false },
       expires: Date.now() / 1000 + 540, devices: [{ id: "a", name: "iPhone", last_seen: Date.now() / 1000 - 30 },
         { id: "b", name: "iPad", last_seen: Date.now() / 1000 - 7200 }] });
     return Promise.resolve({ ok: true });

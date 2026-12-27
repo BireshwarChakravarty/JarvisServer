@@ -101,13 +101,21 @@ def mac_uses_24h() -> bool | None:
         return None
 
 
+def _speak_clock(on: bool) -> None:
+    from jarvis.voice import text
+    text.CLOCK_24H = bool(on)
+
+
 def clock_24h(cfg) -> bool:
     """True (24-hour) or False (12-hour), for every page. Never left to the browser's language."""
     v = cfg.get("app.clock_24h", True) if cfg is not None else True
     if isinstance(v, bool):
-        return v
-    mac = mac_uses_24h()
-    return True if mac is None else mac
+        on = v
+    else:
+        mac = mac_uses_24h()
+        on = True if mac is None else mac
+    _speak_clock(on)        # he says times the way they're shown
+    return on
 
 
 def clock_setting(cfg) -> str:

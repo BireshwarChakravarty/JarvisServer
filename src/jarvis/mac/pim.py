@@ -287,7 +287,7 @@ def contact_names(name: str) -> list[str]:
 
 def pick_contact(name: str, names: list[str]) -> str | None:
     """The one contact meant by `name`, or raise AmbiguousContact. An exact full-name match wins; so
-    does a single contact whose first name is exactly it ('Pepper' among 'Pepper Potts', 'Peppa Pig')."""
+    does a single contact whose first name is exactly it ('Priya' among 'Priya Shah', 'Priyanka Rao')."""
     if not names:
         return None
     want = name.strip().lower()

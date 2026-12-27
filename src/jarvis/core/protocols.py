@@ -1,4 +1,4 @@
-"""Protocols: named, user-defined routines ("work mode", "house party protocol").
+"""Protocols: named, user-defined routines ("work mode", "party mode").
 
 Defined in ~/.jarvis/protocols.yaml. Each step maps onto a JARVIS tool, so anything
 JARVIS can do, a protocol can do — including running macOS Shortcuts (HomeKit scenes,
@@ -45,11 +45,11 @@ work_mode:
     - music: "Deep Focus"
     - ask: "Give me a ten second rundown of my next three calendar events."
 
-house_party_protocol:
+party_mode:
   pinned: true
-  aliases: ["house party protocol", "party mode"]
+  aliases: ["party mode", "party time"]
   description: "Lights, music, volume. Party."
-  say: "House party protocol, initiated."
+  say: "Party mode. Enjoy yourselves."
   steps:
     - dark_mode: true
     - volume: 70
@@ -58,7 +58,7 @@ house_party_protocol:
 
 wind_down:
   pinned: true
-  aliases: ["wind down", "end of day", "clean slate protocol"]
+  aliases: ["wind down", "end of day", "clean slate"]
   description: "Close out the day."
   say: "Winding down. Well done today."
   steps:

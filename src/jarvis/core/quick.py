@@ -86,7 +86,9 @@ def match(text: str, now: dt.datetime | None = None, rng: random.Random | None =
 
     if re.fullmatch(r"(what'?s the time|what time is it( now| right now)?|what is the time|the time|time|"
                     r"do you have the time)", t):
-        return Quick(None, reply=_pick([f"It's {now:%-I:%M %p}.", f"{now:%-I:%M %p}."], rng))
+        from jarvis.voice import text as spoken
+        shown = f"{now:%H:%M}" if spoken.CLOCK_24H else f"{now:%-I:%M %p}"
+        return Quick(None, reply=_pick([f"It's {shown}.", f"{shown}."], rng))
     if re.fullmatch(r"(what'?s the date|what is the date|what'?s today'?s date|what day is (it|today)|"
                     r"what'?s today|what is today|today'?s date)( today)?", t):
         day = now.day

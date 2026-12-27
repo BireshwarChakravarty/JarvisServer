@@ -98,7 +98,7 @@ def tailscale_address() -> tuple[str | None, str | None]:
 
 
 def lan_addresses() -> tuple[str, str | None]:
-    """(Bonjour name like 'Tonys-Mac-mini.local', LAN IP) for the pairing link."""
+    """(Bonjour name like 'Sams-Mac-mini.local', LAN IP) for the pairing link."""
     name = None
     try:
         name = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True,

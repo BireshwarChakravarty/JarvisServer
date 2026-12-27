@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import tempfile
+import re
 import time
 import traceback
 from pathlib import Path
@@ -239,7 +240,7 @@ def run() -> int:
         line = speech_form("Your board call is at 9:00 AM tomorrow, sir.")
         audio = tts.synth(line)
         text = state["stt"].transcribe(resample(audio, tts.sample_rate)).lower()
-        if ("nine" not in text and "9" not in text) or "morning" not in text:
+        if not re.search(r"nine hundred|\b0?9:?00\b", text):
             raise RuntimeError(f"said {line!r}, heard {text!r}")
         return f"said {line!r}; Parakeet heard {text!r}"
 
@@ -680,13 +681,13 @@ def run() -> int:
             os.environ["JARVIS_WHATSAPP_DIR"] = str(db.parent)
             try:
                 got = wa.unread()
-                chat = wa.recent("Pepper")
+                chat = wa.recent("Priya")
             finally:
                 if old is None:
                     os.environ.pop("JARVIS_WHATSAPP_DIR", None)
                 else:
                     os.environ["JARVIS_WHATSAPP_DIR"] = old
-            if [c["chat"] for c in got][:1] != ["Pepper Potts"] or not chat or len(chat["messages"]) < 3:
+            if [c["chat"] for c in got][:1] != ["Priya Shah"] or not chat or len(chat["messages"]) < 3:
                 raise RuntimeError(f"got {got} / {chat}")
         return (f"sample: {len(got)} unread chats, people first · this Mac: chats {wa.can_read()} · "
                 f"WhatsApp {'installed' if wa.installed() else 'not installed'}")

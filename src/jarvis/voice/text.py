@@ -108,6 +108,22 @@ _SAY = [
 ]
 
 
+# Times are spoken on the 24-hour clock ("fourteen thirty") unless app.clock_24h is off
+# (jarvis.core.themes keeps this in step with the setting).
+CLOCK_24H = True
+
+
+def _say_24(h: int, mi: int) -> str:
+    """14:30 → "fourteen thirty", 09:05 → "nine oh five", 15:00 → "fifteen hundred"; noon and midnight by name."""
+    h %= 24
+    if mi == 0 and h == 0:
+        return "midnight"
+    if mi == 0 and h == 12:
+        return "noon"
+    hour = _NUM[h] if h <= 12 else _two_digits(h)
+    return f"{hour} hundred" if mi == 0 else f"{hour} {_two_digits(mi)}"
+
+
 def _hour_word(h: int) -> str:
     h = h % 12 or 12
     return _NUM[h]
@@ -129,6 +145,8 @@ def _say_time(m: re.Match) -> str:
         h += 12
     if ap == "a" and h == 12:
         h = 0
+    if CLOCK_24H:
+        return _say_24(h, mi)
     if mi == 0:
         body = f"{_hour_word(h)} o'clock"
     elif mi == 15:
@@ -163,6 +181,7 @@ def speech_form(text: str) -> str:
     text = _TIME.sub(lambda m: _keep_stop(m, _say_time(m)), text)
     text = _AMPM.sub(lambda m: _keep_stop(m, _say_time(_TIME.match(f"{m.group(1)}:00{m.group(2)}m"))
                                           .replace(" o'clock in", " in")), text)
+    text = _EMOJI.sub("", text)
     for rx, rep in _SAY:
         text = rx.sub(rep, text)
     text = _DAYPART.sub(_daypart, text)

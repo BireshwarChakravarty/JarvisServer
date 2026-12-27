@@ -110,6 +110,7 @@ def create_app(jarvis=None, supervisor=None) -> FastAPI:
         hello = {
             "type": "hello",
             "owner": cfg.get("owner.name", "") if cfg else "",
+            "vitals": bool(cfg.get("app.vitals", False)) if cfg else False,
             "title": cfg.get("owner.title", "sir") if cfg else "sir",
             "city": cfg.get("location.city", "") if cfg else "",
             "theme": themes.current(cfg),

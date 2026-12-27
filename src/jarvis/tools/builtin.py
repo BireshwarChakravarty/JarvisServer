@@ -359,7 +359,8 @@ def set_timer(ctx, seconds: int, label: str = ""):
 def set_alarm(ctx, time: str, message: str):
     when = _parse_when(time)
     ctx.scheduler.add_alarm(when.timestamp(), message)
-    return f"Alarm set for {when:%-I:%M %p on %A}."
+    from jarvis.voice import text as spoken
+    return f"Alarm set for {when:%H:%M on %A}." if spoken.CLOCK_24H else f"Alarm set for {when:%-I:%M %p on %A}."
 
 
 @tool("List active timers and alarms.", category="time")
@@ -443,7 +444,7 @@ async def learn_face(ctx, name: str):
 
 
 # ═══════════════════════════════ protocols ═══════════════════════════════════
-@tool("Run a named protocol (a user-defined routine), e.g. 'work mode', 'house party protocol', 'good night'.",
+@tool("Run a named protocol (a user-defined routine), e.g. 'work mode', 'party mode', 'good night'.",
       {"name": _p("Protocol name or alias")}, ["name"], category="protocols")
 async def run_protocol(ctx, name: str):
     return await ctx.protocols.run(name, registry, ctx)
@@ -511,7 +512,7 @@ def check_whatsapp(ctx, chats: int = 6):
 
 
 @tool("Read the latest messages in one WhatsApp chat (a person or a group, by name), both sides, e.g. "
-      "'what did Pepper say?' or 'catch me up on the family group'.",
+      "'what did Priya say?' or 'catch me up on the family group'.",
       {"chat": _p("Person or group name"), "limit": _p("How many messages (default 12)", I)}, ["chat"],
       category="communication")
 def read_whatsapp(ctx, chat: str, limit: int = 12):

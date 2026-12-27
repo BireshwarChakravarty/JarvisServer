@@ -189,7 +189,7 @@ class QwenVoice:
             rtfs = []
             for line in ("Right. Two meetings this afternoon, the first at half past two, and it's drizzling.",
                          "Done. The lights are off, and the door's locked for the night.",
-                         "Pepper's message says the board call moved to Thursday. Shall I draft a reply?"):
+                         "Priya's message says the board call moved to Thursday. Shall I draft a reply?"):
                 t0 = time.perf_counter()
                 audio = self._generate(line)
                 rtfs.append((time.perf_counter() - t0) / max(len(audio) / self.sample_rate, 0.1))
