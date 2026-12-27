@@ -161,17 +161,20 @@ def run() -> int:
         tts = Phonon("edwin", state["cfg"].models_dir)
         state["phonon"] = tts
         loaded = time.time() - t0
-        t0, first, n = time.time(), None, 0
-        for c in tts.synth_stream("Good evening, sir. Your design review has moved to fourteen thirty."):
-            first = first or time.time() - t0
-            n += len(c)
-        streamed = n / tts.sample_rate
+        def stream(text):
+            t0, first, n = time.time(), None, 0
+            for c in tts.synth_stream(text):
+                first = first or time.time() - t0
+                n += len(c)
+            return first, n / tts.sample_rate, time.time() - t0
+        cold, _, _ = stream("One moment, sir.")                   # the first sentence after loading
+        first, streamed, took = stream("Good evening, sir. Your design review has moved to fourteen thirty.")
         audio = tts.synth("Hey Jarvis! What time is it in London?")
         state["speech"] = (audio, tts.sample_rate)
         if len(audio) / tts.sample_rate < 1.0 or streamed < 2.0:
             raise RuntimeError(f"audio too short: {len(audio) / tts.sample_rate:.2f}s, streamed {streamed:.2f}s")
-        return (f"loaded in {loaded:.2f}s · streamed {streamed:.1f}s of speech in {time.time() - t0:.2f}s, "
-                f"first sound after {first:.3f}s")
+        return (f"loaded in {loaded:.2f}s · first sound after {first:.3f}s ({cold:.3f}s for the very first "
+                f"sentence) · streamed {streamed:.1f}s of speech in {took:.2f}s")
 
     @check("voice: macOS 'say' fallback", required=False)
     def _():
@@ -239,13 +242,23 @@ def run() -> int:
 
     @check("ears: Smart Turn hears a finished question vs a sentence cut off mid-thought", timeout=240)
     def _():
+        import numpy as np
+
         from jarvis.voice.turn import TurnDetector
         det = TurnDetector(state["cfg"].models_dir)
         if not det.load():
             raise RuntimeError(f"model didn't load from {det.path}")
         tts = state["phonon"]
         done = resample(tts.synth("What time is it in London?"), tts.sample_rate)
-        cut = resample(tts.synth("Could you set a timer for"), tts.sample_rate)
+        # cut off mid-thought: a longer request stopped part-way through a word, the way a real pause
+        # mid-sentence sounds (a voice reading "Could you set a timer for" on its own gives it a
+        # finished cadence, which isn't what a person trailing off sounds like)
+        whole = resample(tts.synth("Could you remind me to call the bank about the mortgage before lunch tomorrow"),
+                         tts.sample_rate)
+        fr = 320
+        energy = np.array([np.sqrt(np.mean(whole[i:i + fr] ** 2)) for i in range(0, len(whole) - fr, fr)])
+        lo, hi = int(len(energy) * 0.45), int(len(energy) * 0.65)
+        cut = whole[:(lo + int(np.argmax(energy[lo:hi]))) * fr + fr // 2]
         t0 = time.time()
         p_done, p_cut = det.probability(done), det.probability(cut)
         ms = (time.time() - t0) * 500
