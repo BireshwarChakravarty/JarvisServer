@@ -74,8 +74,11 @@ jobs:
             done
           done
           OUT="$RUNNER_TEMP/selftest"; mkdir -p "$OUT"
+          # the real Claude Code CLI, pointed at a local mock of the API with a fake key (no account used)
+          CLAUDE_BIN="$(command -v claude || true)"
           open -W --stdout "$OUT/selftest.txt" --stderr "$OUT/selftest.txt" \
-               --env JARVIS_SELFTEST=1 --env JARVIS_SELFTEST_OUT="$OUT/selftest.json" build/jarvis/macos/app/JARVIS.app || true
+               --env JARVIS_SELFTEST=1 --env JARVIS_SELFTEST_OUT="$OUT/selftest.json" \
+               --env JARVIS_SELFTEST_CLAUDE_BIN="$CLAUDE_BIN" build/jarvis/macos/app/JARVIS.app || true
           cat "$OUT/selftest.txt" | tail -120
           python - "$OUT/selftest.json" <<'PY'
           import json, sys
