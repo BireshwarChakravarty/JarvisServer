@@ -28,7 +28,8 @@ project_name = "JARVIS"
 bundle = "com.jarvisassistant"
 version = "2.1.0"
 url = "https://github.com/BireshwarChakravarty/JarvisServer"
-license.text = "Proprietary"
+license = "LicenseRef-Proprietary"
+license-files = ["LICENSE"]
 author = "JARVIS"
 author_email = "jarvis@localhost"
 

@@ -43,7 +43,7 @@ jobs:
           python -m pytest -q
       - name: Stamp the build
         run: |
-          N=$(cat BUILD)
+          N=$(cat BUILD_NUMBER)
           echo "$N" > src/jarvis/_version.txt
           git rev-parse --short=12 HEAD > src/jarvis/_build.txt
           sed -i '' -E "s/^version = \"[^\"]*\"/version = \"$N\"/" pyproject.toml
@@ -94,7 +94,7 @@ jobs:
       - name: Disk image
         if: matrix.runner == 'macos-26'
         run: |
-          N=$(cat BUILD)
+          N=$(cat BUILD_NUMBER)
           S="$RUNNER_TEMP/dmg"; mkdir -p "$S"
           ditto build/jarvis/macos/app/JARVIS.app "$S/JARVIS.app"
           ln -s /Applications "$S/Applications"
