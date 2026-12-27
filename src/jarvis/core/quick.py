@@ -46,6 +46,14 @@ def duration(phrase: str) -> int | None:
         return 5400
     if p in ("a quarter of an hour", "quarter of an hour", "quarter hour"):
         return 900
+    # "two and a half minutes", "1 and a half hours", "an hour and a half", "five minutes and a half"
+    m = re.fullmatch(r"(\d+|[a-z]+) and a half (second|sec|minute|min|hour|hr)s?|"
+                     r"(an?|\d+|[a-z]+) (second|sec|minute|min|hour|hr)s? and a half", p)
+    if m:
+        num, unit = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+        n = 1 if num in ("a", "an") else float(num) if num.isdigit() else NUMBERS.get(num)
+        if n is not None and 0 < (n + 0.5) * UNITS[unit] <= 24 * 3600:
+            return int((n + 0.5) * UNITS[unit])
     total, found = 0, False
     for num, unit in re.findall(r"(\d+(?:\.\d+)?|[a-z]+(?: [a-z]+)?)\s+(second|sec|minute|min|hour|hr)s?\b", p):
         n = float(num) if re.match(r"\d", num) else NUMBERS.get(num, NUMBERS.get(num.split()[-1]))

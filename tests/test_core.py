@@ -88,3 +88,12 @@ def test_builds_are_named_build_n(monkeypatch):
     import jarvis
     monkeypatch.setattr(jarvis, "version", lambda: "7")
     assert jarvis.display_version() == "Build 7"
+
+
+def test_halves_in_spoken_durations():
+    assert quick.duration("two and a half minutes") == 150
+    assert quick.duration("1 and a half hours") == 5400
+    assert quick.duration("five minutes and a half") == 330
+    assert quick.duration("an hour and a half") == 5400
+    assert quick.duration("ten minutes") == 600
+    assert quick.duration("two and a half bananas") is None
