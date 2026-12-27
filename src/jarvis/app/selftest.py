@@ -3,7 +3,7 @@
   JARVIS_SELFTEST=1 JARVIS.app/Contents/MacOS/JARVIS
 
 Checks every subsystem the way the app uses it: native frameworks load, models
-download, Kokoro speaks "Hey Jarvis, what time is it in London?", the wake-word
+download, Phonon speaks "Hey Jarvis, what time is it in London?", the wake-word
 model hears "Hey Jarvis" in that audio, Whisper transcribes it back, vision models
 load, permission APIs answer without crashing, and the setup + HUD server responds.
 Prints a JSON report and exits non-zero if a required check fails.
@@ -105,9 +105,10 @@ def run() -> int:
     def _():
         import mlx_audio  # noqa: F401
         import onnxruntime
+        import ptts
         import sounddevice
         import webrtcvad  # noqa: F401
-        return f"onnxruntime {onnxruntime.__version__}, mlx-audio ok, " \
+        return f"onnxruntime {onnxruntime.__version__}, mlx-audio ok, Phonon {ptts.__version__}, " \
                f"portaudio {sounddevice.get_portaudio_version()[1]}"
 
     @check("imports: vision engines")
@@ -153,17 +154,24 @@ def run() -> int:
                 raise RuntimeError(f"{g.key}: {mm.progress.get(g.key)}")
         return {s["key"]: round(s["total"] / 1e6, 1) for s in mm.status()}
 
-    @check("voice: Kokoro speaks")
+    @check("voice: Phonon speaks in Edwin's voice, from its downloaded files")
     def _():
-        from jarvis.voice.tts import KokoroONNX
-        tts = KokoroONNX("bm_george", 1.0, state["cfg"].models_dir)
+        from jarvis.voice.tts import Phonon
         t0 = time.time()
+        tts = Phonon("edwin", state["cfg"].models_dir)
+        state["phonon"] = tts
+        loaded = time.time() - t0
+        t0, first, n = time.time(), None, 0
+        for c in tts.synth_stream("Good evening, sir. Your design review has moved to fourteen thirty."):
+            first = first or time.time() - t0
+            n += len(c)
+        streamed = n / tts.sample_rate
         audio = tts.synth("Hey Jarvis! What time is it in London?")
         state["speech"] = (audio, tts.sample_rate)
-        secs = len(audio) / tts.sample_rate
-        if secs < 1.0:
-            raise RuntimeError(f"audio too short: {secs:.2f}s")
-        return f"{secs:.1f}s of audio in {time.time() - t0:.2f}s"
+        if len(audio) / tts.sample_rate < 1.0 or streamed < 2.0:
+            raise RuntimeError(f"audio too short: {len(audio) / tts.sample_rate:.2f}s, streamed {streamed:.2f}s")
+        return (f"loaded in {loaded:.2f}s · streamed {streamed:.1f}s of speech in {time.time() - t0:.2f}s, "
+                f"first sound after {first:.3f}s")
 
     @check("voice: macOS 'say' fallback", required=False)
     def _():
@@ -209,27 +217,33 @@ def run() -> int:
         state["stt"] = stt
         return f"[{name}] {text!r} in {time.time() - t0:.2f}s"
 
-    @check("voice: the JARVIS blend speaks clearly, in spoken form", timeout=300)
+    @check("voice: all six voices speak clearly, in spoken form (Parakeet checks each)", timeout=300)
     def _():
         from jarvis.voice.text import speech_form
-        from jarvis.voice.tts import VOICE_PRESETS, KokoroONNX
-        p = VOICE_PRESETS["jarvis"]
-        tts = KokoroONNX("jarvis", p["speed"], state["cfg"].models_dir)
+        from jarvis.voice.tts import VOICES
+        tts = state["phonon"]
         line = speech_form("Your board call is at 9:00 AM tomorrow, sir.")
-        audio = tts.synth(line)
-        text = state["stt"].transcribe(resample(audio, tts.sample_rate)).lower()
-        if not re.search(r"nine hundred|\b0?9:?00\b", text):
-            raise RuntimeError(f"said {line!r}, heard {text!r}")
-        return f"said {line!r}; Parakeet heard {text!r}"
+        heard, bad = {}, []
+        try:
+            for v in VOICES:
+                tts.set_voice(v)
+                text = state["stt"].transcribe(resample(tts.synth(line), tts.sample_rate)).lower()
+                heard[v] = text
+                if not re.search(r"(nine|9) hundred|\b0?9:?00\b", text) or "board" not in text:
+                    bad.append(v)
+        finally:
+            tts.set_voice("edwin")
+        if bad:
+            raise RuntimeError(f"said {line!r}; misheard for {bad}: {heard}")
+        return f"said {line!r}; heard " + " · ".join(f"{v}: {t!r}" for v, t in heard.items())
 
     @check("ears: Smart Turn hears a finished question vs a sentence cut off mid-thought", timeout=240)
     def _():
-        from jarvis.voice.tts import KokoroONNX
         from jarvis.voice.turn import TurnDetector
         det = TurnDetector(state["cfg"].models_dir)
         if not det.load():
             raise RuntimeError(f"model didn't load from {det.path}")
-        tts = KokoroONNX("bm_george", 1.0, state["cfg"].models_dir)
+        tts = state["phonon"]
         done = resample(tts.synth("What time is it in London?"), tts.sample_rate)
         cut = resample(tts.synth("Could you set a timer for"), tts.sample_rate)
         t0 = time.time()
@@ -520,28 +534,33 @@ def run() -> int:
         ok, text, nwav, nprof = asyncio.run(go())
         return f"wss with JARVIS's own certificate · 4 acks · phone audio heard as {text!r} · {nwav} B reply · profile {nprof} B"
 
-    @check("ears: Voice ID knows one voice from others (Kokoro voices as stand-ins)", required=False, timeout=240)
+    @check("ears: Voice ID knows one voice from others (Phonon voices as stand-ins)", required=False, timeout=240)
     def _():
         import tempfile
         from pathlib import Path as P
 
+        import ptts
+
+        from jarvis.models import PHONON_VOICES_REPO, PHONON_VOICES_REV
         from jarvis.voice.speaker import VoiceID
-        from jarvis.voice.tts import KokoroONNX
 
         lines = ["Hey Jarvis, what's the weather like today?", "Hey Jarvis, what's on my calendar this afternoon?",
                  "Hey Jarvis, play some music in the living room.", "Hey Jarvis, remind me to call my mother.",
                  "Hey Jarvis, how long will it take me to get to work?"]
 
+        # you: Edwin; others: a British woman and an American man from the same (pinned) catalog
+        others = ptts.TTS(model=str(state["cfg"].models_dir / "phonon" / "model"), lang="en",
+                          voice_catalog=f"hf://{PHONON_VOICES_REPO}@{PHONON_VOICES_REV}")
+
         def say(voice, text):
-            k = KokoroONNX(voice, 1.0, state["cfg"].models_dir)
-            return resample(k.synth(text), k.sample_rate)
+            return resample(others.synth(text, voice=voice), others.sample_rate)
         with tempfile.TemporaryDirectory() as tmp:
             vid = VoiceID(state["cfg"].models_dir, P(tmp) / "vp.json")
             if not vid.load():
                 raise RuntimeError("Voice ID model didn't load")
-            vid.profile.enrol([vid.model.embed(say("bm_george", t)) for t in lines[:3]])
-            res = {v: vid.check(say(v, lines[4]), learn=False) for v in ("bm_george", "bf_emma", "am_adam")}
-        if res["bm_george"][0] != "you" or res["bf_emma"][0] == "you" or res["am_adam"][0] == "you":
+            vid.profile.enrol([vid.model.embed(say("Edwin", t)) for t in lines[:3]])
+            res = {v: vid.check(say(v, lines[4]), learn=False) for v in ("Edwin", "Maeve", "Trevor")}
+        if res["Edwin"][0] != "you" or res["Maeve"][0] == "you" or res["Trevor"][0] == "you":
             raise RuntimeError(f"verdicts {res}")
         return " · ".join(f"{v}: {k} {s:.2f}" for v, (k, s) in res.items())
 

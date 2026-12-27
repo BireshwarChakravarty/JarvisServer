@@ -511,7 +511,7 @@
   function runDemo() {
     $("link").classList.add("up"); $("link-text").textContent = "Demo";
     owner = "Sam"; tick();
-    ["Starting up · 44 things I can do", "Voice: Kokoro", "Hearing: Parakeet", "Listening for “Hey Jarvis”",
+    ["Starting up · 44 things I can do", "Voice: Edwin", "Hearing: Parakeet", "Listening for “Hey Jarvis”",
       "Camera on", "Recognises you", "Mind: Claude (your plan)"]
       .forEach((m, i) => setTimeout(() => handle({ type: "boot", message: m, ok: true }), 260 * i));
     const at = (mins) => new Date(Date.now() + mins * 60e3);

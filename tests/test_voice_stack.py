@@ -25,17 +25,43 @@ def test_hearing_is_parakeet_pinned_to_one_revision():
     assert not any("whisper" in a.name for a in ears.assets)        # no 500 MB Whisper download any more
 
 
-def test_the_heavy_natural_voice_is_gone_and_old_choices_fall_back_to_jarvis(tmp_path):
+def test_the_voice_is_phonon_edwin_by_default_with_six_british_voices_pinned():
+    from jarvis.models import PHONON_REV, PHONON_VOICES_REV
+    from jarvis.voice.voices import DEFAULT_VOICE, VOICES, voice_key
+
+    assert DEFAULT_VOICE == "edwin" and load_config().get("voice.tts.voice") == "edwin"
+    assert [v["name"] for v in VOICES.values()] == ["Edwin", "Hugh", "Alfie", "Spencer", "Toby", "Teddy"]
+    voice = next(g for g in groups("parakeet") if g.key == "voice")
+    names = {a.name for a in voice.assets}
+    assert {"phonon/model/model.safetensors", "phonon/voices/voices.jsonl"} <= names
+    assert {f"phonon/voices/voices/{v['id']}.safetensors" for v in VOICES.values()} <= names
+    for a in voice.assets:
+        rev = PHONON_REV if a.name.startswith("phonon/model/") else PHONON_VOICES_REV
+        assert f"/resolve/{rev}/" in a.urls[0]
+    assert sum(a.size for a in voice.assets) < 110_000_000          # about 105 MB, against Kokoro's 354 MB
+    # whatever an earlier version saved (Kokoro, Qwen, an Apple voice) becomes Edwin
+    for old in ("jarvis", "lewis", "butler", "bm_george", "Daniel", "", None):
+        assert voice_key(old) == "edwin"
+    assert voice_key("Teddy") == "teddy"
+
+
+def test_what_earlier_versions_downloaded_is_cleared_away(tmp_path):
     from jarvis.models import ModelManager
-    from jarvis.voice.tts import RETIRED_VOICES, VOICE_PRESETS
 
     assert not (SRC / "voice" / "qwen_tts.py").exists()
-    assert load_config().get("voice.tts.voice") in VOICE_PRESETS
     assert not any(g.key == "human" for g in groups("parakeet"))
-    assert "butler" in RETIRED_VOICES and "butler" not in VOICE_PRESETS
-    # an old 1.7 GB model and an old Whisper model left behind by an earlier version are cleared away
     for d in ("qwen3-tts-0.6b-base-4bit", "whisper-small.en"):
         (tmp_path / d).mkdir()
         (tmp_path / d / "model.bin").write_bytes(b"x")
+    for f in ("kokoro-v1.0.onnx", "voices-v1.0.bin"):
+        (tmp_path / f).write_bytes(b"x")
     removed = ModelManager(tmp_path, "parakeet").prune()
-    assert set(removed) == {"qwen3-tts-0.6b-base-4bit", "whisper-small.en"}
+    assert set(removed) == {"qwen3-tts-0.6b-base-4bit", "whisper-small.en", "kokoro-v1.0.onnx", "voices-v1.0.bin"}
+
+
+def test_an_old_config_keeps_working(tmp_path):
+    from jarvis.config import _retire_voices
+
+    data = {"voice": {"tts": {"backend": "kokoro-onnx", "voice": "butler"}}}
+    _retire_voices(data)
+    assert data["voice"]["tts"] == {"backend": "auto", "voice": "edwin"}

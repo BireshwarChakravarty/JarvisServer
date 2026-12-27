@@ -450,7 +450,7 @@
 
   /* ───────────── speech: pick a voice, hear it ───────────── */
   let voiceSel = null;
-  const RECOMMENDED = "jarvis";
+  const RECOMMENDED = "edwin";
   const sample = () => `Good evening, ${S.profile.title || "sir"}. I've run the diagnostics and everything checks out. Shall I bring the rest of the house online?`;
   async function loadVoices() {
     const v = await api("/api/setup/voices").catch(() => null);
@@ -641,7 +641,7 @@
       .map(([key, t, why, status]) => ({ key, title: t, why, status, required: key === "microphone" }));
     if (path === "/api/setup/state") return Promise.resolve({ complete: false, profile: { name: "", title: "sir", city: "" }, has_key: false, permissions: perms,
       models: [{ key: "wake", title: "Wake word", total: 3.7e6, done: 3.7e6, ready: true }, { key: "ears", title: "Speech recognition", total: 2.17e8, done: 0.9e8 },
-        { key: "voice", title: "Voice", total: 3.5e8, done: 3.5e8, ready: true }, { key: "eyes", title: "Vision", total: 4.7e7, done: 0 }],
+        { key: "voice", title: "Voice", total: 1.05e8, done: 1.05e8, ready: true }, { key: "eyes", title: "Vision", total: 4.7e7, done: 0 }],
       face_enrolled: false, login_item: "off", app_path: "/Users/you/Downloads/JARVIS.app", in_applications: false, options: { hand_control: false } });
     if (path === "/api/setup/models") return Promise.resolve(models.map((m) => (m.ready ? m : { ...m, done: Math.min(m.total, m.done + m.total * 0.07) })));
     if (path === "/api/setup/permissions") return Promise.resolve(S.permissions);
@@ -649,8 +649,10 @@
       claude: { installed: true, version: "2.1.325 (Claude Code)", logged_in: false }, codex: { installed: false } });
     if (path === "/api/setup/devices") return Promise.resolve({ microphones: [{ name: "Studio Display Microphone", default: true }, { name: "Logitech BRIO" }],
       cameras: [{ index: 0, name: "Logitech BRIO" }, { index: 1, name: "iPhone Camera" }], input_device: null, camera_index: 0 });
-    if (path === "/api/setup/voices") return Promise.resolve({ current: "jarvis", neural_ready: true,
-      presets: [["jarvis", "JARVIS", "Calm, dry British butler"], ["lewis", "Lewis", "Deeper British male"]]
+    if (path === "/api/setup/voices") return Promise.resolve({ current: "edwin", neural_ready: true,
+      presets: [["edwin", "Edwin", "Firm and efficient, with tidy diction"], ["hugh", "Hugh", "Soft, close and sincere"],
+        ["alfie", "Alfie", "Punchy and bright, younger"], ["spencer", "Spencer", "Light, patient and unhurried"],
+        ["toby", "Toby", "Sparky and to the point"], ["teddy", "Teddy", "Quick and lively, younger"]]
         .map(([id, label, about]) => ({ id, label, about })) });
     if (path.startsWith("/api/setup/geocode")) return Promise.resolve([{ name: "London", region: "England", country: "United Kingdom", country_code: "GB" }]);
     return new Promise((res) => setTimeout(() => res({ ok: true, model: "claude-opus-5-5", best: 0.93 }), 900));

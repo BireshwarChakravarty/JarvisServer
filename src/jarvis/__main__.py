@@ -342,7 +342,7 @@ def cmd_doctor(args) -> None:
         ("sounddevice", "microphone & speaker", "voice"), ("openwakeword", "“Hey Jarvis” wake word", "voice"),
         ("webrtcvad", "voice activity detection", "voice"),
         ("mlx_audio", "speech-to-text (Parakeet) and voice on the Apple GPU", "apple"),
-        ("kokoro_onnx", "Kokoro voice on CPU", "tts-onnx"), ("cv2", "camera & face recognition", "vision"),
+        ("ptts", "Phonon voice", "voice"), ("cv2", "camera & face recognition", "vision"),
         ("mediapipe", "gesture recognition", "vision"), ("webview", "native HUD window", "ui"),
         ("pynput", "push-to-talk & hotkeys", "ui"), ("Quartz", "lock/unlock detection", "apple"),
         ("EventKit", "Calendar & Reminders", "apple"), ("mcp", "MCP tool servers", "mcp"),

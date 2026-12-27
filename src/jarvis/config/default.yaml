@@ -60,8 +60,8 @@ voice:
     model: "parakeet"      # parakeet (fast, on the GPU) · or a Whisper size: small.en, medium.en
     language: "en"
   tts:
-    backend: auto          # auto | kokoro-onnx | kokoro-mlx | say
-    voice: "jarvis"         # jarvis (calm, dry British) | lewis (deeper British)
+    backend: auto          # auto (Phonon once downloaded, the Mac's own voice until then) | phonon | say
+    voice: "edwin"          # edwin | hugh | alfie | spencer | toby | teddy (British voices, Phonon)
     speed: 1.0             # measured, unhurried
     say_voice: "auto"      # Apple voice: auto picks the best British male installed (Jamie/Daniel Premium first)
     fillers: true          # "One moment, sir." when an answer takes a while

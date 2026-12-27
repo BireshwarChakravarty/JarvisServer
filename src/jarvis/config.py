@@ -133,19 +133,17 @@ def _load_env(home: Path) -> None:
             pass
 
 
-# Voices offered once and since retired → the nearest one that's left.
-RETIRED_VOICES = {"george": "jarvis", "fable": "jarvis", "emma": "jarvis", "assistant": "butler"}
-
-
 def _retire_voices(data: dict) -> None:
-    """A voice that's no longer offered (an Apple voice, George, Fable, Emma, Assistant) becomes the
-    nearest one that is, so an old config.yaml keeps working."""
+    """A voice or engine that's no longer offered (Kokoro, Qwen, an Apple voice) becomes the default
+    Phonon voice, so an old config.yaml keeps working."""
+    from jarvis.voice.voices import voice_key
+
     tts = (data.get("voice") or {}).get("tts")
     if not isinstance(tts, dict):
         return
-    if tts.get("voice") in RETIRED_VOICES:
-        tts["voice"] = RETIRED_VOICES[tts["voice"]]
-    if tts.get("backend") == "say":            # Apple voices aren't offered any more: the voices JARVIS ships
+    if "voice" in tts:
+        tts["voice"] = voice_key(tts.get("voice"))
+    if tts.get("backend") in ("say", "kokoro-onnx", "kokoro-mlx", "qwen3"):
         tts["backend"] = "auto"
 
 

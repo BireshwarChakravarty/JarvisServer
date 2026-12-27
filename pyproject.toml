@@ -59,7 +59,7 @@ requires = [
     "pynput==1.8.2",
     "onnxruntime==1.23.2",
     "openwakeword==0.6.0",
-    "kokoro-onnx==0.6.1",
+    "ptts==0.10.2",
     "mlx==0.32.4",
     "mlx-audio==0.6.7",
     "opencv-contrib-python==5.0.0.93",

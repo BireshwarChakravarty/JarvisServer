@@ -66,10 +66,9 @@ def recommended_model(subscription: str) -> str:
 
 
 def _current_voice(cfg) -> str:
-    from jarvis.voice.tts import RETIRED_VOICES
+    from jarvis.voice.tts import voice_key
 
-    v = str(cfg.get("voice.tts.voice") or "jarvis")
-    return "jarvis" if v in RETIRED_VOICES else v
+    return voice_key(cfg.get("voice.tts.voice"))
 
 
 def _has_key() -> bool:
@@ -125,7 +124,7 @@ def make_router(sup) -> APIRouter:
                 "auto_lock_when_away": bool(cfg.get("vision.auto_lock_when_away", False)),
                 "hand_control": bool(sup.jarvis is not None and getattr(sup.jarvis, "gestures", None) is not None
                                      and sup.jarvis.gestures.enabled),
-                "voice": cfg.get("voice.tts.voice", "bm_george"),
+                "voice": _current_voice(cfg),
             },
             "theme": themes.current(cfg),
             "themes": themes.listing(),
@@ -434,20 +433,20 @@ def make_router(sup) -> APIRouter:
     # ── voice choice ──────────────────────────────────────────────────────
     @r.get("/api/setup/voices")
     async def voices():
-        from jarvis.voice.tts import VOICE_PRESETS
+        from jarvis.voice.tts import VOICES
 
         return {
             "current": _current_voice(sup.cfg),
             "neural_ready": sup.models.ready("voice"),
-            "presets": [{"id": k, "label": v["label"], "about": v["about"]} for k, v in VOICE_PRESETS.items()],
+            "presets": [{"id": k, "label": v["label"], "about": v["about"]} for k, v in VOICES.items()],
         }
 
     @r.post("/api/setup/voice")
     async def set_voice(body: dict = Body(...)):
-        from jarvis.voice.tts import VOICE_PRESETS
+        from jarvis.voice.tts import VOICES
 
-        vid = str(body.get("voice") or "")
-        if vid not in VOICE_PRESETS:
+        vid = str(body.get("voice") or "").lower()
+        if vid not in VOICES:
             return JSONResponse({"ok": False, "error": "unknown voice"}, status_code=400)
         _write_user_config(sup.cfg, {"voice": {"tts": {"backend": "auto", "voice": vid}}})
         return {"ok": True, "current": _current_voice(sup.cfg)}

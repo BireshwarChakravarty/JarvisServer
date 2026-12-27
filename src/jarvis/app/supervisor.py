@@ -127,25 +127,20 @@ class Supervisor:
         return self.camera
 
     def setup_speaker(self):
-        """The speaker setup previews voices with. One voice model stays loaded (325 MB): switching
-        voices re-points it instead of loading another copy, and when JARVIS is already running his
-        own speaker is used, so the new voice applies to him straight away."""
-        from jarvis.voice.tts import VOICE_PRESETS, Speaker, make_backend
+        """The speaker setup previews voices with. One voice model stays loaded: switching voices
+        re-points it instead of loading another copy, and when JARVIS is already running his own
+        speaker is used, so the new voice applies to him straight away."""
+        from jarvis.voice.tts import Speaker, make_backend, voice_key
 
         cfg = self.cfg
         choice = cfg.get("voice.tts.backend", "auto")
-        want = "say" if choice == "say" or not self.models.ready("voice") else "kokoro-onnx"
-        from jarvis.voice.tts import RETIRED_VOICES
-
-        voice = cfg.get("voice.tts.voice", "jarvis")
-        if voice in RETIRED_VOICES:
-            voice = "jarvis"
-        speed = float(cfg.get("voice.tts.speed", 1.0)) * VOICE_PRESETS.get(voice, {}).get("speed", 1.0)
+        want = "say" if choice == "say" or not self.models.ready("voice") else "phonon"
+        voice = voice_key(cfg.get("voice.tts.voice"))
+        speed = float(cfg.get("voice.tts.speed", 1.0))
         live = self.jarvis.speaker if self.jarvis is not None and getattr(self.jarvis, "speaker", None) else None
         for sp in (live, self.speaker):
-            if sp is not None and sp.backend.name == want == "kokoro-onnx":
+            if sp is not None and sp.backend.name == want == "phonon":
                 sp.backend.set_voice(voice)
-                sp.backend.speed = speed
                 return sp
         key = (want, voice, cfg.get("voice.tts.say_voice"), speed)
         if self.speaker is None or getattr(self, "_speaker_key", None) != key:

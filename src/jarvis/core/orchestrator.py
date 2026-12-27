@@ -173,7 +173,7 @@ class Jarvis:
         from jarvis.voice.tts import Speaker, make_backend
 
         tts_task = asyncio.to_thread(
-            make_backend, cfg.get("voice.tts.backend", "auto"), cfg.get("voice.tts.voice", "bm_george"),
+            make_backend, cfg.get("voice.tts.backend", "auto"), cfg.get("voice.tts.voice", "edwin"),
             float(cfg.get("voice.tts.speed", 1.0)), cfg.get("voice.tts.say_voice", "Daniel"), cfg.models_dir)
         self.wake = WakeWord(cfg.get("voice.wake_word", "hey_jarvis"), float(cfg.get("voice.wake_threshold", 0.5)),
                              models_dir=cfg.models_dir)
@@ -191,7 +191,8 @@ class Jarvis:
         if cfg.get("voice.spoken_acks", True):
             self.speaker.prepare(self.ack_phrases())     # ready to say instantly
         self.capabilities.update(tts=backend.name, wake_word=wake_ok, stt=stt_name)
-        self.boot(f"Voice: {backend.name}" if backend.name != "silent" else "Voice: unavailable", backend.name != "silent")
+        self.boot(f"Voice: {getattr(backend, 'label', None) or backend.name}" if backend.name != "silent"
+                  else "Voice: unavailable", backend.name != "silent")
         self.boot(f"Hearing: {stt_name or 'unavailable'}", bool(stt_name))
         self.boot("Listening for “Hey Jarvis”" if wake_ok else "Wake word: listening by transcript instead", wake_ok)
         self.vad = VAD()

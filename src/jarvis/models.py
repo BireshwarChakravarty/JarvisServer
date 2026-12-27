@@ -17,7 +17,6 @@ log = logging.getLogger("jarvis.models")
 
 HF = "https://huggingface.co"
 OWW = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1"
-KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
 
 
 @dataclass
@@ -55,6 +54,27 @@ PARAKEET_FILES = {"config.json": 12_988, "model.safetensors": 177_774_490, "tern
 
 # What earlier versions downloaded and Build 1 no longer uses (removed from the Mac when found)
 RETIRED_DIRS = ["qwen3-tts-0.6b-base-4bit", "qwen3-tts-1.7b-base-4bit"]
+RETIRED_FILES = ["kokoro-v1.0.onnx", "voices-v1.0.bin"]      # Kokoro, 354 MB
+
+# Phonon 31M (Gradium, Apache-2.0) and its British voices, each pinned to one revision
+PHONON_REPO, PHONON_REV = "gradium/phonon-31m-en", "92741c5b07d085ff840e26fea8ce43110b87852f"
+PHONON_FILES = {"config.json": 4_634, "model.safetensors": 102_823_920, "tokenizer.json": 277_967,
+                "default-voice.safetensors": 256_136}
+PHONON_VOICES_REPO, PHONON_VOICES_REV = "gradium/phonon-voices", "48cc4f312168a83651a71485b58640f09ad4bc36"
+PHONON_CATALOG_SIZE = 53_602            # voices.jsonl: the catalog; only the voices below are downloaded
+PHONON_VOICE_SIZE = 256_136
+
+
+def phonon_assets() -> list[Asset]:
+    from jarvis.voice.voices import VOICES
+
+    model = [Asset(f"phonon/model/{f}", [f"{HF}/{PHONON_REPO}/resolve/{PHONON_REV}/{f}"], size)
+             for f, size in PHONON_FILES.items()]
+    base = f"{HF}/{PHONON_VOICES_REPO}/resolve/{PHONON_VOICES_REV}"
+    voices = [Asset("phonon/voices/voices.jsonl", [f"{base}/voices.jsonl"], PHONON_CATALOG_SIZE)]
+    voices += [Asset(f"phonon/voices/voices/{v['id']}.safetensors", [f"{base}/voices/{v['id']}.safetensors"],
+                     PHONON_VOICE_SIZE) for v in VOICES.values()]
+    return model + voices
 
 
 def parakeet_assets() -> list[Asset]:
@@ -87,10 +107,7 @@ def groups(stt_model: str = "parakeet") -> list[Group]:
             Asset("oww/embedding_model.onnx", [f"{OWW}/embedding_model.onnx"], 1_326_578),
             Asset("oww/hey_jarvis_v0.1.onnx", [f"{OWW}/hey_jarvis_v0.1.onnx"], 1_271_370),
         ]),
-        Group("voice", "Voice", "JARVIS's British voice (Kokoro)", [
-            Asset("kokoro-v1.0.onnx", [f"{KOKORO}/kokoro-v1.0.onnx"], 325_532_387),
-            Asset("voices-v1.0.bin", [f"{KOKORO}/voices-v1.0.bin"], 28_214_398),
-        ]),
+        Group("voice", "Voice", "His British voices (Phonon)", phonon_assets()),
         Group("ears", "Speech recognition",
               "Understands what you say (Parakeet), when you've finished (Smart Turn) and that it's you (Voice ID)",
               speech_assets(stt_model) + [
@@ -165,6 +182,13 @@ class ModelManager:
         stale = list(RETIRED_DIRS)
         stale += [p.name for p in self.dir.glob("whisper-*") if p.name != f"whisper-{self.stt_model}"]
         removed = []
+        for name in RETIRED_FILES:
+            p = self.dir / name
+            if p.is_file():
+                size = p.stat().st_size
+                p.unlink(missing_ok=True)
+                removed.append(name)
+                log.info("removed %s (%.1f GB): no longer used", name, size / 1e9)
         for name in stale:
             p = self.dir / name
             if p.is_dir():

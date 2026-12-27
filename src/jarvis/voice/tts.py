@@ -1,9 +1,9 @@
 """Text-to-speech with a pipelined, interruptible speaker.
 
 Backends, best first:
-  kokoro-mlx   Kokoro-82M on Apple Silicon GPU via mlx-audio (voice: bm_george — British male)
-  kokoro-onnx  Kokoro-82M on CPU via onnxruntime (any Mac)
-  say          macOS built-in voices (Daniel), zero install
+  phonon   Phonon 31M (Gradium, Apache-2.0) on this Mac: British voices, first sound in a few hundredths
+           of a second, streamed as it's generated. Model and voices download in setup, pinned.
+  say      macOS built-in voices (Daniel), zero install: used until Phonon has downloaded
 
 Sentence N+1 is synthesised while sentence N plays, so long answers flow without gaps,
 and stop() silences JARVIS instantly when you interrupt him.
@@ -26,40 +26,9 @@ import numpy as np
 
 from jarvis.events import bus
 from jarvis.voice.text import speech_form
+from jarvis.voice.voices import DEFAULT_VOICE, VOICES, voice_key  # noqa: F401  (re-exported)
 
 log = logging.getLogger("jarvis.tts")
-
-KOKORO_ONNX_URLS = {
-    "kokoro-v1.0.onnx": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
-    "voices-v1.0.bin": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
-}
-
-
-# Kokoro voice presets. A spec is one voice ("bm_george") or a weighted blend of style vectors
-# ("bm_george:0.55,bm_fable:0.45"); blending averages the voices' timbre and delivery.
-# Voices earlier versions offered (Qwen3-TTS, removed in Build 1: 1.7 GB and slower than real time on
-# many Macs). Anyone who chose one hears the JARVIS preset instead.
-RETIRED_VOICES = {"butler", "gentleman", "friday", "friday_calm"}
-
-VOICE_PRESETS = {
-    "jarvis": {"spec": "bm_george:0.5,bm_fable:0.5", "speed": 0.94,
-               "label": "JARVIS", "about": "Calm, dry British butler"},
-    "lewis": {"spec": "bm_lewis", "speed": 1.0, "label": "Lewis", "about": "Deeper British male"},
-}
-
-
-def parse_voice_spec(spec: str) -> list[tuple[str, float]]:
-    """'bm_george:0.55,bm_fable:0.45' -> [('bm_george', .55), ('bm_fable', .45)] (weights normalised)."""
-    spec = VOICE_PRESETS.get(spec, {}).get("spec", spec)
-    parts = []
-    for item in spec.replace("+", ",").split(","):
-        item = item.strip()
-        if not item:
-            continue
-        name, _, w = item.partition(":")
-        parts.append((name.strip(), float(w) if w else 1.0))
-    total = sum(w for _, w in parts) or 1.0
-    return [(n, w / total) for n, w in parts]
 
 
 class TTSBackend:
@@ -70,61 +39,35 @@ class TTSBackend:
         raise NotImplementedError
 
 
-class KokoroMLX(TTSBackend):
-    name = "kokoro-mlx"
+class Phonon(TTSBackend):
+    """Phonon from its downloaded files (<models>/phonon): nothing is fetched while he speaks."""
+    name = "phonon"
+    streams = True              # Speaker plays each chunk as soon as it exists
+    rtf = 0.25                  # generates several times faster than it speaks: no head start needed
 
-    def __init__(self, voice: str, speed: float) -> None:
-        from mlx_audio.tts.utils import load_model
+    def __init__(self, voice: str, models_dir: Path) -> None:
+        import ptts
 
-        self.voice, self.speed = parse_voice_spec(voice)[0][0], speed   # MLX takes one voice, not a blend
-        self.lang = "b" if self.voice.startswith("b") else "a"
-        self.model = load_model("mlx-community/Kokoro-82M-bf16")
+        root = Path(models_dir) / "phonon"
+        if not (root / "model" / "model.safetensors").exists():
+            raise RuntimeError("Phonon isn't downloaded yet")
+        self.voice = voice_key(voice)
+        self.tts = ptts.TTS(model=str(root / "model"), voice_catalog=str(root / "voices"), lang="en",
+                            voice=VOICES[self.voice]["name"])
+        self.sample_rate = int(self.tts.sample_rate)
 
-    def synth(self, text: str) -> np.ndarray:
-        chunks = []
-        try:
-            results = self.model.generate(text=text, voice=self.voice, speed=self.speed, lang_code=self.lang)
-        except TypeError:
-            results = self.model.generate(text=text, voice=self.voice, speed=self.speed)
-        for r in results:
-            chunks.append(np.asarray(r.audio, dtype=np.float32).reshape(-1))
-            sr = getattr(r, "sample_rate", None)
-            if sr:
-                self.sample_rate = int(sr)
-        return np.concatenate(chunks) if chunks else np.zeros(1, dtype=np.float32)
-
-
-class KokoroONNX(TTSBackend):
-    name = "kokoro-onnx"
-
-    def __init__(self, voice: str, speed: float, models_dir: Path) -> None:
-        from kokoro_onnx import Kokoro
-
-        paths = {}
-        for fname, url in KOKORO_ONNX_URLS.items():
-            path = models_dir / fname
-            if not path.exists():
-                log.info("downloading %s …", fname)
-                _download(url, path)
-            paths[fname] = path
-        self.kokoro = Kokoro(str(paths["kokoro-v1.0.onnx"]), str(paths["voices-v1.0.bin"]))
-        self.speed = speed
-        self.set_voice(voice)
+    @property
+    def label(self) -> str:
+        return VOICES[self.voice]["label"]
 
     def set_voice(self, voice: str) -> None:
-        parts = parse_voice_spec(voice)
-        missing = [n for n, _ in parts if n not in self.kokoro.voices]
-        if missing or not parts:
-            log.warning("unknown Kokoro voice %s; using bm_george", missing or voice)
-            parts = [("bm_george", 1.0)]
-        self.voice = voice
-        self.style = sum(self.kokoro.get_voice_style(n) * w for n, w in parts).astype(np.float32)
-        self.lang = "en-gb" if parts[0][0].startswith("b") else "en-us"
+        self.voice = voice_key(voice)
 
     def synth(self, text: str) -> np.ndarray:
-        samples, sr = self.kokoro.create(text, voice=self.style, speed=self.speed, lang=self.lang)
-        self.sample_rate = int(sr)
-        return np.asarray(samples, dtype=np.float32)
+        return np.asarray(self.tts.synth(text, voice=VOICES[self.voice]["name"]), dtype=np.float32).reshape(-1)
+
+    def synth_stream(self, text: str):
+        return self.tts.stream(text, voice=VOICES[self.voice]["name"])
 
 
 class MacSay(TTSBackend):
@@ -216,23 +159,16 @@ def _download(urls: str | list[str], dest: Path) -> None:
 
 
 def make_backend(kind: str, voice: str, speed: float, say_voice: str, models_dir: Path) -> TTSBackend:
+    """Phonon when it's downloaded, else the Mac's own voice. `speed` applies to the Mac voice only."""
     if kind == "silent":
         return SilentTTS()
-    voice = voice or "jarvis"
-    if voice in RETIRED_VOICES:
-        voice = "jarvis"
-    speed = float(speed or 1.0) * VOICE_PRESETS.get(voice, {}).get("speed", 1.0)   # presets carry their own pace
-    order = [kind] if kind != "auto" else ["kokoro-onnx", "say"]
-    if kind == "auto" and not (models_dir / "kokoro-v1.0.onnx").exists():
-        order = ["say", "kokoro-onnx"]  # don't block on a 300 MB download; setup fetches it
+    order = [kind] if kind not in ("auto", None, "") else ["phonon", "say"]
     for name in order:
         try:
-            if name == "kokoro-mlx":
-                return KokoroMLX(voice, speed)
-            if name == "kokoro-onnx":
-                return KokoroONNX(voice, speed, models_dir)
+            if name == "phonon":
+                return Phonon(voice, models_dir)
             if name == "say":
-                return MacSay(say_voice, speed)
+                return MacSay(say_voice, float(speed or 1.0))
         except Exception as exc:
             log.warning("TTS backend %s unavailable: %s", name, exc)
     log.warning("No TTS backend available — running silent")
@@ -482,7 +418,7 @@ class Speaker:
                 self._idle.set()
                 bus.emit("level", source="tts", value=0.0)
 
-    # Kokoro's prosody is best on phrase-sized input (~100-200 tokens): one sentence at a time
+    # A voice's prosody is best on phrase-sized input (~100-200 tokens): one sentence at a time
     # restarts the intonation every few words. The first sentence still goes alone so JARVIS starts
     # talking at once; whatever has queued up behind it while it was being voiced is merged.
     PHRASE_CHARS = 220
