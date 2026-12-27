@@ -289,13 +289,31 @@ def recognise_text(image_path: str | Path) -> list[tuple[str, tuple[float, float
     import Vision
     from Foundation import NSURL
 
-    req = Vision.VNRecognizeTextRequest.alloc().init()
-    req.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
-    req.setUsesLanguageCorrection_(True)
-    handler = Vision.VNImageRequestHandler.alloc().initWithURL_options_(NSURL.fileURLWithPath_(str(image_path)), None)
-    ok, err = handler.performRequests_error_([req], None)
-    if not ok:
-        raise RuntimeError(f"text recognition failed: {err}")
+    url = NSURL.fileURLWithPath_(str(image_path))
+    # Accurate first; some Macs (and macOS 27 on some hardware) refuse it without saying why, so then
+    # the fast level, and then each recogniser revision this Mac offers, newest first
+    revisions = sorted(list(Vision.VNRecognizeTextRequest.supportedRevisions() or []), reverse=True)
+    attempts = [(Vision.VNRequestTextRecognitionLevelAccurate, None), (Vision.VNRequestTextRecognitionLevelFast, None)]
+    attempts += [(level, r) for r in revisions for level in (Vision.VNRequestTextRecognitionLevelAccurate,
+                                                              Vision.VNRequestTextRecognitionLevelFast)]
+    req, errors = None, []
+    for level, revision in attempts:
+        candidate = Vision.VNRecognizeTextRequest.alloc().init()
+        candidate.setRecognitionLevel_(level)
+        candidate.setUsesLanguageCorrection_(True)
+        if revision is not None:
+            candidate.setRevision_(revision)
+        handler = Vision.VNImageRequestHandler.alloc().initWithURL_options_(url, None)
+        ok, err = handler.performRequests_error_([candidate], None)
+        if ok:
+            req = candidate
+            break
+        errors.append(f"{'accurate' if level == Vision.VNRequestTextRecognitionLevelAccurate else 'fast'}"
+                      f"{'' if revision is None else f' r{revision}'}: {err}")
+    if req is None:
+        raise RuntimeError("text recognition failed: " + "; ".join(errors))
+    if errors:
+        log.info("text recognition worked after: %s", "; ".join(errors))
     out = []
     for obs in req.results() or []:
         cand = obs.topCandidates_(1)

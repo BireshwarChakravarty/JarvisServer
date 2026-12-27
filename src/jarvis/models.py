@@ -47,6 +47,21 @@ WHISPER_REPOS = {
 }
 
 
+# Parakeet Redux (NVIDIA Parakeet TDT v3, made compact by Moondream; CC-BY-4.0), pinned to one revision
+PARAKEET_REPO, PARAKEET_REV = "moondream/parakeet-redux", "2bf128600aac4b16946f7ed8372e56117fe5e23b"
+PARAKEET_FILES = {"config.json": 12_988, "model.safetensors": 177_774_490, "ternary.json": 57_970,
+                  "tokenizer.json": 1_159_960}
+
+
+def parakeet_assets() -> list[Asset]:
+    return [Asset(f"parakeet-redux/{f}", [f"{HF}/{PARAKEET_REPO}/resolve/{PARAKEET_REV}/{f}"], size)
+            for f, size in PARAKEET_FILES.items()]
+
+
+def speech_assets(model: str) -> list[Asset]:
+    return parakeet_assets() if str(model).lower().startswith("parakeet") else whisper_assets(model)
+
+
 def whisper_assets(model: str) -> list[Asset]:
     if model in WHISPER_REPOS:
         repo, files = WHISPER_REPOS[model]
@@ -61,7 +76,7 @@ def whisper_assets(model: str) -> list[Asset]:
     return out
 
 
-def groups(stt_model: str = "small.en") -> list[Group]:
+def groups(stt_model: str = "parakeet") -> list[Group]:
     from jarvis.voice import qwen_tts as qwen
 
     return [
@@ -78,8 +93,8 @@ def groups(stt_model: str = "small.en") -> list[Group]:
             Asset(f"{qwen.TIERS['small']['dir']}/{f}", [f"{HF}/{qwen.TIERS['small']['repo']}/resolve/main/{f}"], size)
             for f, size in qwen.TIERS["small"]["files"].items()], optional=True),
         Group("ears", "Speech recognition",
-              "Understands what you say (Whisper), when you've finished (Smart Turn) and that it's you (Voice ID)",
-              whisper_assets(stt_model) + [
+              "Understands what you say (Parakeet), when you've finished (Smart Turn) and that it's you (Voice ID)",
+              speech_assets(stt_model) + [
                   Asset("turn/smart-turn-v3.2-cpu.onnx",
                         [f"{HF}/pipecat-ai/smart-turn-v3/resolve/main/smart-turn-v3.2-cpu.onnx"], 8_679_182),
                   Asset("speaker/campplus_en_voxceleb.onnx",       # Voice ID (3D-Speaker CAM++, Apache-2.0)
@@ -102,7 +117,7 @@ def groups(stt_model: str = "small.en") -> list[Group]:
 
 
 class ModelManager:
-    def __init__(self, models_dir: Path, stt_model: str = "small.en") -> None:
+    def __init__(self, models_dir: Path, stt_model: str = "parakeet") -> None:
         self.dir = models_dir
         self.dir.mkdir(parents=True, exist_ok=True)
         self.groups = groups(stt_model)

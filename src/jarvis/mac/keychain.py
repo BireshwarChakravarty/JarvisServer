@@ -1,4 +1,4 @@
-"""Store API keys (Anthropic's, Google's for Gemini Live) in the macOS login Keychain (via /usr/bin/security)."""
+"""Store API keys (Anthropic's, for the pay-per-use brain) in the macOS login Keychain (via /usr/bin/security)."""
 from __future__ import annotations
 
 import subprocess

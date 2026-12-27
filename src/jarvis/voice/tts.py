@@ -365,7 +365,7 @@ class Speaker:
         return True
 
     def stream_external(self, sr: int) -> _Feed:
-        """A passage whose audio comes from elsewhere (Gemini Live), played like his own: through the echo
+        """A passage whose audio comes from elsewhere (a paired phone), played like his own: through the echo
         canceller, stoppable, with the reactor following it. Put float chunks in; close() when done."""
         feed = _Feed()
         with self._pending_lock:

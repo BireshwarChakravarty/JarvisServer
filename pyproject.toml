@@ -59,13 +59,11 @@ requires = [
     "pynput==1.8.2",
     "onnxruntime==1.23.2",
     "openwakeword==0.6.0",
-    "faster-whisper==1.2.1",
     "kokoro-onnx==0.6.1",
     "mlx==0.32.4",
     "mlx-audio==0.6.7",
     "opencv-contrib-python==5.0.0.93",
     "mediapipe==1.2.3",
-    "google-genai==3.6.1",
 ]
 
 [tool.briefcase.app.jarvis.macOS]

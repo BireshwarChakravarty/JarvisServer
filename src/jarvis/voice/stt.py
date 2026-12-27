@@ -1,4 +1,9 @@
-"""Speech-to-text. Apple Silicon: mlx-whisper on the GPU (Metal). Otherwise faster-whisper on CPU."""
+"""Speech-to-text, on this Mac.
+
+Apple Silicon: Parakeet (NVIDIA's recogniser, in Moondream's compact "Redux" form, 178 MB) on the GPU
+through MLX: about a tenth of a second for a sentence, at least as accurate as Whisper. Whisper
+(faster-whisper on the CPU, or mlx-whisper) remains the fallback.
+"""
 from __future__ import annotations
 
 import logging
@@ -28,6 +33,14 @@ HALLUCINATIONS = {
 }
 
 
+# Parakeet: the files live in <models>/parakeet-redux (jarvis/models.py downloads them, pinned).
+PARAKEET_DIR = "parakeet-redux"
+
+
+def is_parakeet(model: str | None) -> bool:
+    return str(model or "").lower().startswith("parakeet")
+
+
 def is_apple_silicon() -> bool:
     return platform.system() == "Darwin" and platform.machine() == "arm64"
 
@@ -53,12 +66,17 @@ class Transcriber:
             if self._impl is not None:
                 return self.name
             local = self._local_model()
-            order = [self.backend] if self.backend != "auto" else (
-                ["faster-whisper"] if local else (["mlx", "faster-whisper"] if is_apple_silicon() else ["faster-whisper"])
-            )
+            if self.backend != "auto":
+                order = [self.backend]
+            elif is_parakeet(self.model_name):
+                order = (["parakeet"] if is_apple_silicon() else []) + ["faster-whisper"]
+            else:
+                order = ["faster-whisper"] if local else (["mlx", "faster-whisper"] if is_apple_silicon() else ["faster-whisper"])
             for name in order:
                 try:
-                    if name == "mlx":
+                    if name == "parakeet":
+                        self._impl = ("parakeet", self._parakeet())
+                    elif name == "mlx":
                         import mlx_whisper  # noqa: F401
 
                         repo = MLX_REPOS.get(self.model_name, self.model_name)
@@ -66,7 +84,7 @@ class Transcriber:
                     elif name == "faster-whisper":
                         from faster_whisper import WhisperModel
 
-                        size = local or self.model_name
+                        size = local or ("small.en" if is_parakeet(self.model_name) else self.model_name)
                         if not local and not is_apple_silicon() and size.startswith("large"):
                             size = "small.en" if (self.language or "en") == "en" else "small"
                         import os
@@ -81,6 +99,20 @@ class Transcriber:
                 raise RuntimeError("No speech-to-text backend available. pip install 'jarvis-mac[voice,apple]'")
             log.info("STT backend: %s", self.name)
             return self.name
+
+    def _parakeet(self):
+        """Parakeet from its downloaded folder, proven on a second of silence before it's trusted."""
+        from pathlib import Path
+
+        import mlx.core as mx
+        from mlx_audio.stt import load as load_stt
+
+        if self.models_dir is None or not (Path(self.models_dir) / PARAKEET_DIR / "model.safetensors").exists():
+            raise RuntimeError("Parakeet isn't downloaded yet")
+        model = load_stt(str(Path(self.models_dir) / PARAKEET_DIR))
+        model.generate(mx.array(np.zeros(16000, dtype=np.float32)))
+        self.device_used = "gpu"
+        return model
 
     def _whisper(self, WhisperModel, size: str, threads: int):
         """On Apple Silicon, the GPU (CTranslate2's Metal backend) when it works here, else the CPU."""
@@ -121,7 +153,13 @@ class Transcriber:
     def _transcribe(self, audio: np.ndarray) -> str:
         t0 = time.perf_counter()
         kind, impl = self._impl  # type: ignore[misc]
-        if kind == "mlx":
+        if kind == "parakeet":
+            import mlx.core as mx
+
+            result = impl.generate(mx.array(np.asarray(audio, dtype=np.float32)))
+            text = getattr(result, "text", "") or ""
+            self.last_confidence = None     # Parakeet doesn't report one; it doesn't invent words on silence
+        elif kind == "mlx":
             import mlx_whisper
 
             result = mlx_whisper.transcribe(

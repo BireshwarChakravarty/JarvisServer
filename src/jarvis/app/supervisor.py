@@ -25,7 +25,7 @@ class Supervisor:
 
         self.devices = DeviceStore(cfg.home / "companion.json")
         self.remote = RemoteServer(self, self.devices)   # iPhone / iPad companion (off until enabled)
-        self.models = ModelManager(cfg.models_dir, cfg.get("voice.stt.model", "small.en"))
+        self.models = ModelManager(cfg.models_dir, cfg.get("voice.stt.model", "parakeet"))
         self.camera = None          # setup-time camera (released before JARVIS starts)
         self.faces = None           # setup-time face engine
         self.speaker = None         # setup-time voice

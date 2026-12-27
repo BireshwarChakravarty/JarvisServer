@@ -102,11 +102,11 @@ def run() -> int:
 
     @check("imports: audio & ML engines")
     def _():
-        import ctranslate2
+        import mlx_audio  # noqa: F401
         import onnxruntime
         import sounddevice
         import webrtcvad  # noqa: F401
-        return f"onnxruntime {onnxruntime.__version__}, ctranslate2 {ctranslate2.__version__}, " \
+        return f"onnxruntime {onnxruntime.__version__}, mlx-audio ok, " \
                f"portaudio {sounddevice.get_portaudio_version()[1]}"
 
     @check("imports: vision engines")
@@ -145,7 +145,7 @@ def run() -> int:
     @check("model downloads (all groups)", timeout=1200)
     def _():
         from jarvis.models import ModelManager
-        mm = ModelManager(state["cfg"].models_dir, state["cfg"].get("voice.stt.model", "small.en"))
+        mm = ModelManager(state["cfg"].models_dir, state["cfg"].get("voice.stt.model", "parakeet"))
         state["mm"] = mm
         for g in mm.groups:
             if not mm.ensure(g.key):
@@ -186,23 +186,6 @@ def run() -> int:
         finally:
             nv.close()
 
-    @check("natural conversation: Gemini Live is bundled and a session can be prepared (no network)")
-    def _():
-        from types import SimpleNamespace
-
-        from jarvis.tools.registry import registry
-        from jarvis.voice import live
-
-        if not live.installed():
-            raise RuntimeError("google-genai isn't in the app")
-        fake = SimpleNamespace(cfg=state["cfg"], capabilities={})
-        lv = live.LiveVoice(fake)
-        cfg = lv._config({"time": "now"})
-        n = len(cfg.tools[0].function_declarations)
-        if n < len(list(registry.active())) + 2:
-            raise RuntimeError(f"only {n} tools declared")
-        return f"{n} tools offered to Gemini; voice {cfg.speech_config.voice_config.prebuilt_voice_config.voice_name}"
-
     @check("voice: macOS 'say' fallback", required=False)
     def _():
         from jarvis.voice.tts import MacSay
@@ -230,12 +213,14 @@ def run() -> int:
             raise RuntimeError(f"peak score only {best:.2f}")
         return f"peak score {best:.2f} (silence {silence:.2f})"
 
-    @check("ears: Whisper transcribes the speech", timeout=300)
+    @check("ears: Parakeet transcribes the speech", timeout=300)
     def _():
         from jarvis.voice.stt import Transcriber
-        stt = Transcriber("auto", state["cfg"].get("voice.stt.model", "small.en"), "en", [],
+        stt = Transcriber("auto", state["cfg"].get("voice.stt.model", "parakeet"), "en", [],
                           models_dir=state["cfg"].models_dir)
         name = stt.load()
+        if name != "parakeet":
+            raise RuntimeError(f"the recogniser in use is {name}, not Parakeet")
         name = f"{name} on the {stt.device_used.upper() if stt.device_used == 'gpu' else 'CPU'}"
         audio, sr = state["speech"]
         t0 = time.time()
@@ -256,7 +241,7 @@ def run() -> int:
         text = state["stt"].transcribe(resample(audio, tts.sample_rate)).lower()
         if ("nine" not in text and "9" not in text) or "morning" not in text:
             raise RuntimeError(f"said {line!r}, heard {text!r}")
-        return f"said {line!r}; Whisper heard {text!r}"
+        return f"said {line!r}; Parakeet heard {text!r}"
 
     @check("ears: Smart Turn hears a finished question vs a sentence cut off mid-thought", timeout=240)
     def _():
