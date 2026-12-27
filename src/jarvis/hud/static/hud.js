@@ -24,7 +24,7 @@
   /* ───────────── state ───────────── */
   const STATUS = {
     booting: "Starting up", idle: "Say “Hey Jarvis”", listening: "Listening", transcribing: "Hearing you",
-    thinking: "Thinking", working: "Working", speaking: "Speaking", error: "Something went wrong", muted: "Microphone muted",
+    thinking: "Thinking", working: "On it", speaking: "Speaking", error: "Something went wrong", muted: "Microphone muted",
   };
   function setState(s) {
     state = s;

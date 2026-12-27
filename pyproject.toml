@@ -16,7 +16,7 @@ jarvis = "jarvis.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-jarvis = ["config/*.yaml", "hud/static/**/*", "voice/voices/*.wav", "_version.txt", "_build.txt"]
+jarvis = ["config/*.yaml", "hud/static/**/*", "_version.txt", "_build.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

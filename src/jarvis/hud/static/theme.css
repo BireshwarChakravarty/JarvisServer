@@ -5,7 +5,7 @@
      arc     Arc Reactor   deep black, ice-blue holographic light, gold for you (the default)
      dot     Dot Matrix    black, white and signal red; LED dot type, a dot-grid field, a dot orb
      glass   Midnight Glass frosted translucent dark layers over a deep aurora (2025-26 glass UI)
-     stark   Stark         Mark-armour crimson and brushed gold on near-black
+     stark   Ember         Crimson and warm gold on near-black
 
    Every page colours itself from these tokens, including the translucent tints, which use
    the *-rgb channels: rgb(var(--ice-rgb) / 0.13) and friends.
@@ -103,7 +103,7 @@
 }
 @media (prefers-reduced-motion: reduce) { :root[data-theme="glass"] #ambient { animation: none; } }
 
-/* ── Stark ── */
+/* ── Ember (id "stark") ── */
 :root[data-theme="stark"] {
   --ink: #070203; --ink-2: #100506;
   --ice: #ffcf7a; --ice-2: #f0a83a; --gold: #ff4a3d; --coral: #ff4a3d; --mint: #ffd98f; --violet: #ffb37d;

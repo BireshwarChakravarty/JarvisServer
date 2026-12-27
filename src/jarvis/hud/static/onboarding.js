@@ -450,7 +450,7 @@
 
   /* ───────────── speech: pick a voice, hear it ───────────── */
   let voiceSel = null;
-  const RECOMMENDED = "butler";       // the natural voice chosen for JARVIS; Classic stays one tap away
+  const RECOMMENDED = "jarvis";
   const sample = () => `Good evening, ${S.profile.title || "sir"}. I've run the diagnostics and everything checks out. Shall I bring the rest of the house online?`;
   async function loadVoices() {
     const v = await api("/api/setup/voices").catch(() => null);
@@ -464,44 +464,20 @@
       b.querySelector("b").textContent = o.label + (o.id === "jarvis" ? "" : "");
       b.querySelector("div span").textContent = o.about;
       if (o.id === RECOMMENDED) b.querySelector("b").insertAdjacentHTML("beforeend", ' <em class="ptag">Recommended</em>');
-      if (kind === "natural") { b.dataset.sample = o.sample; b.querySelector("b").insertAdjacentHTML("beforeend", ' <em class="ptag nat">Natural</em>'); }
-      if (o.id === "jarvis") b.querySelector("b").firstChild.textContent = "Classic JARVIS";
       if (kind === "neural" && !v.neural_ready) b.disabled = true;
       b.onclick = () => pickVoice(o.id);
       box.appendChild(b);
     };
-    (v.natural || []).forEach((o) => add({ ...o, about: o.about }, "natural"));
     v.presets.forEach((o) => add(o, "neural"));
     markVoice();
-    $("voice-hint").innerHTML = (v.natural || []).length && v.natural.some((o) => o.id === v.current) && !v.natural_ready
-      ? "Downloading the natural voice (about 2 GB). I'll use the Classic voice until it's ready, then switch by myself."
-      : v.natural_status && /slow/.test(v.natural_status) && !v.natural_force ? "The natural voice can't quite keep up on this Mac, so I'm using Classic. Switch it on anyway below."
-      : !v.neural_ready ? "The Classic voices are still downloading; they'll be ready in a minute."
-      : "";
-    const nat = (v.natural || []).length > 0;
-    $("natural-row").hidden = !nat;
-    $("opt-natural-force").checked = !!v.natural_force;
-    if (v.natural_status) $("natural-status").textContent = `Now: ${v.natural_status}.`;
+    $("voice-hint").innerHTML = !v.neural_ready ? "The voices are still downloading; they'll be ready in a minute." : "";
   }
   function markVoice() {
     document.querySelectorAll("#voices .voice").forEach((b) => { const on = b.dataset.v === voiceSel; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
   }
-  const preview = new Audio();
   async function pickVoice(id) {
     voiceSel = id; markVoice(); $("speech-err").textContent = "";
     document.querySelectorAll("#voices .voice").forEach((b) => b.classList.toggle("playing", b.dataset.v === id));
-    const card = document.querySelector(`#voices .voice[data-v="${CSS.escape(id)}"]`);
-    preview.pause();
-    if (card && card.dataset.sample) {        // a natural voice: hear it at once, while it downloads
-      try {
-        const r = await api("/api/setup/voice", { voice: id });
-        reactor.setState("speaking");
-        preview.src = card.dataset.sample; preview.play().catch(() => {});
-        preview.onended = () => { reactor.setState("idle"); card.classList.remove("playing"); };
-        if (r && r.ready === false) loadVoices();
-      } catch (e) { $("speech-err").textContent = e.message; }
-      return;
-    }
     try {
       await api("/api/setup/voice", { voice: id });
       reactor.setState("speaking"); caption(sample()); await speak(sample());
@@ -511,10 +487,6 @@
   $("speech-next").onclick = nextStep;
 
 
-  $("opt-natural-force").onchange = async () => {
-    try { await api("/api/setup/natural-force", { enabled: $("opt-natural-force").checked }); } catch (e) {}
-    setTimeout(loadVoices, 1500);
-  };
   // Hand control: a live switch (nothing saved; it always starts off)
   const HAND_D = "Every gesture, only while this is on. Ask me any time: “hand control on”. The pointer is separate: say “air mouse”.";
   $("opt-hand").onchange = async () => {
@@ -668,7 +640,7 @@
       ["screen", "Screen recording", "“What's on my screen?”", "not_determined"], ["accessibility", "Accessibility", "Hold ⌥ to talk, type text for you", "not_determined"]]
       .map(([key, t, why, status]) => ({ key, title: t, why, status, required: key === "microphone" }));
     if (path === "/api/setup/state") return Promise.resolve({ complete: false, profile: { name: "", title: "sir", city: "" }, has_key: false, permissions: perms,
-      models: [{ key: "wake", title: "Wake word", total: 3.7e6, done: 3.7e6, ready: true }, { key: "ears", title: "Speech recognition", total: 4.9e8, done: 2.1e8 },
+      models: [{ key: "wake", title: "Wake word", total: 3.7e6, done: 3.7e6, ready: true }, { key: "ears", title: "Speech recognition", total: 2.17e8, done: 0.9e8 },
         { key: "voice", title: "Voice", total: 3.5e8, done: 3.5e8, ready: true }, { key: "eyes", title: "Vision", total: 4.7e7, done: 0 }],
       face_enrolled: false, login_item: "off", app_path: "/Users/you/Downloads/JARVIS.app", in_applications: false, options: { hand_control: false } });
     if (path === "/api/setup/models") return Promise.resolve(models.map((m) => (m.ready ? m : { ...m, done: Math.min(m.total, m.done + m.total * 0.07) })));
@@ -677,10 +649,7 @@
       claude: { installed: true, version: "2.1.325 (Claude Code)", logged_in: false }, codex: { installed: false } });
     if (path === "/api/setup/devices") return Promise.resolve({ microphones: [{ name: "Studio Display Microphone", default: true }, { name: "Logitech BRIO" }],
       cameras: [{ index: 0, name: "Logitech BRIO" }, { index: 1, name: "iPhone Camera" }], input_device: null, camera_index: 0 });
-    if (path === "/api/setup/voices") return Promise.resolve({ current: "butler", neural_ready: true,
-      natural_ready: true, natural: [["butler", "Butler", "Refined English butler: calm, dry, quietly witty"],
-        ["gentleman", "Gentleman", "Deep, warm, unflappable English gentleman"]]
-        .map(([id, label, about]) => ({ id, label, about, sample: `/static/voices/${id}.mp3` })),
+    if (path === "/api/setup/voices") return Promise.resolve({ current: "jarvis", neural_ready: true,
       presets: [["jarvis", "JARVIS", "Calm, dry British butler"], ["lewis", "Lewis", "Deeper British male"]]
         .map(([id, label, about]) => ({ id, label, about })) });
     if (path.startsWith("/api/setup/geocode")) return Promise.resolve([{ name: "London", region: "England", country: "United Kingdom", country_code: "GB" }]);

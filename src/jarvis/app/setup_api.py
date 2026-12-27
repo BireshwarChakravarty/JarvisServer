@@ -66,7 +66,10 @@ def recommended_model(subscription: str) -> str:
 
 
 def _current_voice(cfg) -> str:
-    return str(cfg.get("voice.tts.voice") or "jarvis")
+    from jarvis.voice.tts import RETIRED_VOICES
+
+    v = str(cfg.get("voice.tts.voice") or "jarvis")
+    return "jarvis" if v in RETIRED_VOICES else v
 
 
 def _has_key() -> bool:
@@ -431,57 +434,23 @@ def make_router(sup) -> APIRouter:
     # ── voice choice ──────────────────────────────────────────────────────
     @r.get("/api/setup/voices")
     async def voices():
-        from jarvis.voice import qwen_tts
         from jarvis.voice.tts import VOICE_PRESETS
 
-        natural_ok = await asyncio.to_thread(qwen_tts.supported)
-        j = sup.jarvis
         return {
             "current": _current_voice(sup.cfg),
             "neural_ready": sup.models.ready("voice"),
-            # the natural voices: an instant sample plays in the page; the model downloads when one is chosen
-            "natural": [{"id": k, "label": v["label"], "about": v["about"], "sample": f"/static/voices/{k}.mp3"}
-                        for k, v in qwen_tts.HUMAN_VOICES.items()] if natural_ok else [],
-            "natural_ready": sup.models.ready(qwen_tts.group_for(_current_voice(sup.cfg))
-                                              if _current_voice(sup.cfg) in qwen_tts.HUMAN_VOICES else "human"),
-            "natural_status": (getattr(j, "capabilities", {}) or {}).get("natural_voice") if j else None,
-            "natural_force": bool(sup.cfg.get("voice.tts.natural_force", False)),
             "presets": [{"id": k, "label": v["label"], "about": v["about"]} for k, v in VOICE_PRESETS.items()],
         }
 
     @r.post("/api/setup/voice")
     async def set_voice(body: dict = Body(...)):
-        from jarvis.voice import qwen_tts
         from jarvis.voice.tts import VOICE_PRESETS
 
         vid = str(body.get("voice") or "")
-        if vid in qwen_tts.HUMAN_VOICES:
-            _write_user_config(sup.cfg, {"voice": {"tts": {"backend": "auto", "voice": vid}}})
-            sup.models.want(qwen_tts.group_for(vid))
-            sup.start_downloads()                         # fetches the natural voice if it isn't here yet
-            j = sup.jarvis
-            if j is not None:
-                j.cfg.data.setdefault("voice", {}).setdefault("tts", {})["voice"] = vid
-                spawn(j.upgrade_voice())                  # switches as soon as it's ready
-            return {"ok": True, "current": vid, "natural": True, "ready": sup.models.ready(qwen_tts.group_for(vid))}
-        if vid in VOICE_PRESETS:
-            tts = {"backend": "auto", "voice": vid}
-        else:
+        if vid not in VOICE_PRESETS:
             return JSONResponse({"ok": False, "error": "unknown voice"}, status_code=400)
-        _write_user_config(sup.cfg, {"voice": {"tts": tts}})
+        _write_user_config(sup.cfg, {"voice": {"tts": {"backend": "auto", "voice": vid}}})
         return {"ok": True, "current": _current_voice(sup.cfg)}
-
-    @r.post("/api/setup/natural-force")
-    async def natural_force(body: dict = Body(...)):
-        """Use the natural voice even if this Mac runs it a little slower than real time."""
-        on = bool(body.get("enabled"))
-        _write_user_config(sup.cfg, {"voice": {"tts": {"natural_force": on}}})
-        j = sup.jarvis
-        if j is not None:
-            j.cfg.data.setdefault("voice", {}).setdefault("tts", {})["natural_force"] = on
-            if on:
-                spawn(j.upgrade_voice())
-        return {"ok": True, "enabled": on}
 
     @r.post("/api/setup/hand-control")
     async def hand_control(body: dict = Body(...)):

@@ -53,6 +53,10 @@ PARAKEET_FILES = {"config.json": 12_988, "model.safetensors": 177_774_490, "tern
                   "tokenizer.json": 1_159_960}
 
 
+# What earlier versions downloaded and Build 1 no longer uses (removed from the Mac when found)
+RETIRED_DIRS = ["qwen3-tts-0.6b-base-4bit", "qwen3-tts-1.7b-base-4bit"]
+
+
 def parakeet_assets() -> list[Asset]:
     return [Asset(f"parakeet-redux/{f}", [f"{HF}/{PARAKEET_REPO}/resolve/{PARAKEET_REV}/{f}"], size)
             for f, size in PARAKEET_FILES.items()]
@@ -77,8 +81,6 @@ def whisper_assets(model: str) -> list[Asset]:
 
 
 def groups(stt_model: str = "parakeet") -> list[Group]:
-    from jarvis.voice import qwen_tts as qwen
-
     return [
         Group("wake", "Wake word", "Hears “Hey Jarvis”", [
             Asset("oww/melspectrogram.onnx", [f"{OWW}/melspectrogram.onnx"], 1_087_958),
@@ -89,9 +91,6 @@ def groups(stt_model: str = "parakeet") -> list[Group]:
             Asset("kokoro-v1.0.onnx", [f"{KOKORO}/kokoro-v1.0.onnx"], 325_532_387),
             Asset("voices-v1.0.bin", [f"{KOKORO}/voices-v1.0.bin"], 28_214_398),
         ]),
-        Group("human", "Natural voice", "His natural, human-sounding voice (Qwen3-TTS, about 1.7 GB)", [
-            Asset(f"{qwen.TIERS['small']['dir']}/{f}", [f"{HF}/{qwen.TIERS['small']['repo']}/resolve/main/{f}"], size)
-            for f, size in qwen.TIERS["small"]["files"].items()], optional=True),
         Group("ears", "Speech recognition",
               "Understands what you say (Parakeet), when you've finished (Smart Turn) and that it's you (Voice ID)",
               speech_assets(stt_model) + [
@@ -158,18 +157,13 @@ class ModelManager:
             })
         return out
 
-    def prune(self, keep_natural: bool) -> list[str]:
-        """Delete downloaded models JARVIS no longer uses, so he takes only the room he needs: the larger
-        natural-voice model earlier versions fetched, speech models other than the one in use, and the
-        natural voice itself while a Classic voice is chosen (it downloads again if you pick one)."""
+    def prune(self) -> list[str]:
+        """Delete downloaded models JARVIS no longer uses, so he takes only the room he needs: the natural
+        voices earlier versions fetched (1–4 GB) and speech models other than the one in use."""
         import shutil
 
-        from jarvis.voice import qwen_tts as qwen
-
-        stale = list(qwen.STALE_DIRS)
+        stale = list(RETIRED_DIRS)
         stale += [p.name for p in self.dir.glob("whisper-*") if p.name != f"whisper-{self.stt_model}"]
-        if not keep_natural and not self._running.get("human"):
-            stale += [t["dir"] for t in qwen.TIERS.values()]
         removed = []
         for name in stale:
             p = self.dir / name

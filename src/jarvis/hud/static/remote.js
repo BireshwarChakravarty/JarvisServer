@@ -14,8 +14,8 @@
   const store = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
                   set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} },
                   del: (k) => { try { localStorage.removeItem(k); } catch (e) {} } };
-  const LABEL = { idle: "Standby", listening: "Listening", transcribing: "Hearing you", thinking: "Thinking",
-    working: "On it", speaking: "Speaking", error: "Fault", muted: "Mac mic muted", booting: "Starting" };
+  const LABEL = { idle: "Ready", listening: "Listening", transcribing: "Hearing you", thinking: "Thinking",
+    working: "On it", speaking: "Speaking", error: "Something went wrong", muted: "Mac mic muted", booting: "Starting" };
   let reactor = null, ws = null, backoff = 800, muted = false, hands = false, macState = "idle";
   let lastMsg = 0, pingTimer = null, reconnectTimer = null, securePort = 7779;
 

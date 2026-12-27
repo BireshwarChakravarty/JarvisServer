@@ -23,3 +23,19 @@ def test_hearing_is_parakeet_pinned_to_one_revision():
     assert {a.name.split("/")[1] for a in parakeet} >= {"config.json", "model.safetensors", "tokenizer.json"}
     assert all(f"/resolve/{PARAKEET_REV}/" in a.urls[0] for a in parakeet)
     assert not any("whisper" in a.name for a in ears.assets)        # no 500 MB Whisper download any more
+
+
+def test_the_heavy_natural_voice_is_gone_and_old_choices_fall_back_to_jarvis(tmp_path):
+    from jarvis.models import ModelManager
+    from jarvis.voice.tts import RETIRED_VOICES, VOICE_PRESETS
+
+    assert not (SRC / "voice" / "qwen_tts.py").exists()
+    assert load_config().get("voice.tts.voice") in VOICE_PRESETS
+    assert not any(g.key == "human" for g in groups("parakeet"))
+    assert "butler" in RETIRED_VOICES and "butler" not in VOICE_PRESETS
+    # an old 1.7 GB model and an old Whisper model left behind by an earlier version are cleared away
+    for d in ("qwen3-tts-0.6b-base-4bit", "whisper-small.en"):
+        (tmp_path / d).mkdir()
+        (tmp_path / d / "model.bin").write_bytes(b"x")
+    removed = ModelManager(tmp_path, "parakeet").prune()
+    assert set(removed) == {"qwen3-tts-0.6b-base-4bit", "whisper-small.en"}

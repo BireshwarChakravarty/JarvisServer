@@ -165,28 +165,6 @@ def run() -> int:
             raise RuntimeError(f"audio too short: {secs:.2f}s")
         return f"{secs:.1f}s of audio in {time.time() - t0:.2f}s"
 
-    @check("natural voice: Qwen3-TTS speaks in the Butler voice", required=False, timeout=900)
-    def _():
-        # WARN-only: GitHub's virtual Mac is far slower than a real one, so speed is reported, not judged
-        from jarvis.voice import qwen_tts as q
-        if not q.supported():
-            raise RuntimeError("MLX not available")
-        nv = q.QwenVoice("butler", state["cfg"].models_dir, max_rtf=99)
-        try:
-            rtf = nv.load()
-            t0, first, chunks = time.time(), None, []
-            for c in nv.synth_stream("Good evening, sir. Everything checks out, and the house is quiet. "
-                                     "Shall I bring the lights up?"):
-                first = first or time.time() - t0
-                chunks.append(c)
-            secs = sum(len(c) for c in chunks) / nv.sample_rate
-            if secs < 1.0:
-                raise RuntimeError(f"audio too short: {secs:.2f}s")
-            return (f"streamed {secs:.1f}s of audio in {time.time() - t0:.1f}s, first sound after {first:.2f}s; "
-                    f"{rtf:.2f}x real time on this machine")
-        finally:
-            nv.close()
-
     @check("voice: macOS 'say' fallback", required=False)
     def _():
         from jarvis.voice.tts import MacSay

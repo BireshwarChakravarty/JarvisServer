@@ -37,6 +37,10 @@ KOKORO_ONNX_URLS = {
 
 # Kokoro voice presets. A spec is one voice ("bm_george") or a weighted blend of style vectors
 # ("bm_george:0.55,bm_fable:0.45"); blending averages the voices' timbre and delivery.
+# Voices earlier versions offered (Qwen3-TTS, removed in Build 1: 1.7 GB and slower than real time on
+# many Macs). Anyone who chose one hears the JARVIS preset instead.
+RETIRED_VOICES = {"butler", "gentleman", "friday", "friday_calm"}
+
 VOICE_PRESETS = {
     "jarvis": {"spec": "bm_george:0.5,bm_fable:0.5", "speed": 0.94,
                "label": "JARVIS", "about": "Calm, dry British butler"},
@@ -215,10 +219,8 @@ def make_backend(kind: str, voice: str, speed: float, say_voice: str, models_dir
     if kind == "silent":
         return SilentTTS()
     voice = voice or "jarvis"
-    from jarvis.voice.qwen_tts import HUMAN_VOICES
-
-    if voice in HUMAN_VOICES:
-        voice = "jarvis"          # a natural voice starts on Classic; Jarvis.upgrade_voice switches when it's ready
+    if voice in RETIRED_VOICES:
+        voice = "jarvis"
     speed = float(speed or 1.0) * VOICE_PRESETS.get(voice, {}).get("speed", 1.0)   # presets carry their own pace
     order = [kind] if kind != "auto" else ["kokoro-onnx", "say"]
     if kind == "auto" and not (models_dir / "kokoro-v1.0.onnx").exists():

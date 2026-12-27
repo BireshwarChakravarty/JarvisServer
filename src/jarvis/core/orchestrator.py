@@ -192,7 +192,6 @@ class Jarvis:
             self.speaker.prepare(self.ack_phrases())     # ready to say instantly
         self.capabilities.update(tts=backend.name, wake_word=wake_ok, stt=stt_name)
         self.boot(f"Voice: {backend.name}" if backend.name != "silent" else "Voice: unavailable", backend.name != "silent")
-        spawn(self.upgrade_voice())       # the natural voice, once downloaded and proven fast enough here
         self.boot(f"Hearing: {stt_name or 'unavailable'}", bool(stt_name))
         self.boot("Listening for “Hey Jarvis”" if wake_ok else "Wake word: listening by transcript instead", wake_ok)
         self.vad = VAD()
@@ -1580,105 +1579,6 @@ class Jarvis:
             if nxt <= now:
                 nxt += dt.timedelta(days=1)
             await asyncio.sleep((nxt - now).total_seconds())
-
-    async def upgrade_voice(self) -> None:
-        """Switch to the natural voice (Qwen3-TTS) when it's chosen and can keep up on this Mac.
-
-        Timed once per version, after start-up has settled. "Use the natural voice even if it's a little slow"
-        (voice.tts.natural_force) skips the speed check. Until one passes, and if none can, the Classic
-        voice speaks, and Settings says which voice is on and why."""
-        from jarvis.voice import qwen_tts as q
-
-        voice = self.cfg.get("voice.tts.voice")
-        if voice not in q.HUMAN_VOICES or self.speaker is None or not await asyncio.to_thread(q.supported):
-            return
-        b = self.speaker.backend
-        if getattr(b, "name", "") == "qwen3" and getattr(b, "voice", "") == voice:
-            return
-        if getattr(self, "_voice_upgrading", False):      # already on it (e.g. the switch was flicked)
-            return
-        self._voice_upgrading = True
-        try:
-            await self._upgrade_voice(voice)
-        finally:
-            self._voice_upgrading = False
-
-    async def _upgrade_voice(self, voice: str) -> None:
-        from jarvis import version
-        from jarvis.voice import qwen_tts as q
-
-        force = bool(self.cfg.get("voice.tts.natural_force", False))
-        max_rtf = float(self.cfg.get("voice.tts.natural_max_rtf", q.MAX_RTF))
-        settled = False
-        tried = []
-        tiers = q.tiers_for(voice)
-        for tier in tiers:
-            key = f"natural_voice_speed:{version()}:{tier}"
-            known = self.memory.get(key) or {}
-            if known.get("rtf") is not None and known["rtf"] > max_rtf and not force:
-                tried.append((tier, known["rtf"]))
-                continue                                  # measured before: too slow here
-            self.capabilities["natural_voice"] = "getting the natural voice ready"
-            if tier == tiers[0]:
-                while not q.model_ready(self.cfg.models_dir, tier):
-                    await asyncio.sleep(30)               # downloading with everything else (Settings shows it)
-            elif not q.model_ready(self.cfg.models_dir, tier):
-                from jarvis.models import ModelManager
-
-                group = q.TIERS[tier]["group"]
-                mm = ModelManager(self.cfg.models_dir)
-                mm.want(group)
-                if not await asyncio.to_thread(mm.ensure, group):
-                    self.capabilities["natural_voice"] = "the lighter model couldn't download; using Classic"
-                    break
-            if not known and not settled:
-                # time it once start-up has settled (models loading at the same time made it read slow)
-                await asyncio.sleep(float(self.cfg.get("voice.tts.natural_settle_seconds", 45)))
-                settled = True
-            while self._turn_active:
-                await asyncio.sleep(1)
-            nv = q.QwenVoice(voice, self.cfg.models_dir, max_rtf=99.0 if force else max_rtf, tier=tier)
-            try:
-                rtf = await asyncio.to_thread(nv.load, not known)
-                rtf = float(known["rtf"]) if known else rtf
-                if not known:
-                    self.memory.set(key, {"rtf": round(rtf, 3)})
-                if rtf > max_rtf and not force:
-                    raise q.TooSlow(f"{rtf:.2f}x real time")
-            except q.TooSlow:
-                rtf = float(nv.rtf or (known or {}).get("rtf") or 9.0)
-                self.memory.set(key, {"rtf": round(rtf, 3)})
-                nv.close()
-                log.warning("natural voice (%s model) too slow on this Mac (%.2fx real time)", tier, rtf)
-                tried.append((tier, rtf))
-                continue
-            except Exception as exc:
-                nv.close()
-                log.warning("natural voice (%s model) unavailable: %s", tier, exc)
-                tried.append((tier, None))
-                continue
-            if self.cfg.get("voice.tts.voice") != voice:  # changed while it loaded
-                nv.close()
-                return
-            old, self.speaker.backend = self.speaker.backend, nv
-            self.speaker._cache = {}
-            if self.cfg.get("voice.spoken_acks", True):
-                self.speaker.prepare(self.ack_phrases())
-            if getattr(old, "name", "") == "qwen3":
-                old.close()
-            label = q.HUMAN_VOICES[voice]["label"]
-            how = "forced on" if force and rtf > max_rtf else f"{rtf:.2f}x real time"
-            self.capabilities.update(tts="qwen3", natural_voice=f"{label} ({how})")
-            self.boot(f"Voice: {label} (natural)", True)
-            return
-        speeds = ", ".join(f"{r:.2f}x" for _, r in tried if r) or "not measured"
-        self.capabilities["natural_voice"] = f"too slow on this Mac ({speeds} real time); using Classic"
-        if not self.memory.get(f"natural_voice_told:{version()}"):
-            self.memory.set(f"natural_voice_told:{version()}", True)
-            await self.announce("My natural voice can't quite keep up on this Mac, so I'm using the classic one. "
-                                "You can switch it on anyway in Settings.", "normal")
-
-    CALL_APPS = {"FaceTime", "zoom.us", "Webex", "Cisco Webex Meetings", "Microsoft Teams", "Skype"}
 
     def _busy_reason(self) -> str | None:
         """'call' while you're in a call or meeting, 'focus' in Focus / Do Not Disturb, else None."""

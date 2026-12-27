@@ -77,16 +77,8 @@ class Supervisor:
             bus.unsubscribe(q)
 
     def start_downloads(self) -> None:
-        from jarvis.voice import qwen_tts
-
         order = ["wake", "ears", "voice", "eyes"]
-        voice = self.cfg.get("voice.tts.voice")
-        natural = voice in qwen_tts.HUMAN_VOICES
-        threading.Thread(target=self.models.prune, args=(natural,), daemon=True, name="prune-models").start()
-        if natural and qwen_tts.supported():
-            group = qwen_tts.group_for(voice)
-            self.models.want(group)
-            order.append(group)                # the natural voice last: everything else works without it
+        threading.Thread(target=self.models.prune, daemon=True, name="prune-models").start()
         if self._downloads is None or self._downloads.done():
             self._downloads = asyncio.ensure_future(self.models.ensure_all(order))
 
@@ -143,11 +135,11 @@ class Supervisor:
         cfg = self.cfg
         choice = cfg.get("voice.tts.backend", "auto")
         want = "say" if choice == "say" or not self.models.ready("voice") else "kokoro-onnx"
-        from jarvis.voice.qwen_tts import HUMAN_VOICES
+        from jarvis.voice.tts import RETIRED_VOICES
 
         voice = cfg.get("voice.tts.voice", "jarvis")
-        if voice in HUMAN_VOICES:
-            voice = "jarvis"        # setup previews natural voices from their samples; Classic speaks the rest
+        if voice in RETIRED_VOICES:
+            voice = "jarvis"
         speed = float(cfg.get("voice.tts.speed", 1.0)) * VOICE_PRESETS.get(voice, {}).get("speed", 1.0)
         live = self.jarvis.speaker if self.jarvis is not None and getattr(self.jarvis, "speaker", None) else None
         for sp in (live, self.speaker):
