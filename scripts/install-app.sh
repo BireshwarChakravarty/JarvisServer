@@ -87,30 +87,46 @@ if [ "${1:-}" = "--sign" ]; then
   exit $?
 fi
 
-BASE="https://github.com/BireshwarChakravarty/JarvisServer/releases/latest/download"
+# JARVIS_RELEASE_BASE points the installer at another copy of a release (the build checks use a local one)
+BASE="${JARVIS_RELEASE_BASE:-https://github.com/BireshwarChakravarty/JarvisServer/releases/latest/download}"
 DMG="JARVIS-macOS.dmg"
+APP_BIN="/Applications/JARVIS.app/Contents/MacOS/JARVIS"
 TMP="$(mktemp -d)"; MNT=""
 cleanup() { [ -n "$MNT" ] && hdiutil detach -quiet "$MNT" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
-echo "Downloading JARVIS…"
-curl -fsSL --retry 3 "$BASE/$DMG" -o "$TMP/$DMG"
+# a progress bar when someone is watching; quiet when the app runs this to update itself
+if [ -t 2 ]; then PROGRESS=(--progress-bar); else PROGRESS=(-s); fi
+SIZE="$(curl -fsIL --retry 3 "$BASE/$DMG" 2>/dev/null | awk 'tolower($1)=="content-length:"{n=$2+0} END{if (n>0) printf "%d", n/1048576}' || true)"
+echo "Downloading JARVIS${SIZE:+ ($SIZE MB)}…"
+curl -fL --retry 3 "${PROGRESS[@]}" "$BASE/$DMG" -o "$TMP/$DMG"
 curl -fsSL --retry 3 "$BASE/SHA256SUMS.txt" -o "$TMP/SHA256SUMS.txt"
+echo "Checking the download…"
 (cd "$TMP" && grep " $DMG\$" SHA256SUMS.txt | shasum -a 256 -c -) >/dev/null || { echo "The download doesn't match its checksum; nothing was installed."; exit 1; }
 MNT="$(mktemp -d)"
-hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MNT" "$TMP/$DMG"
+# already checked against the published checksum, so skip the disk image's own (slow) verification
+hdiutil attach -quiet -nobrowse -readonly -noverify -mountpoint "$MNT" "$TMP/$DMG"
 [ -d "$MNT/JARVIS.app" ] || { echo "The disk image has no JARVIS.app; nothing was installed."; exit 1; }
-# quit the running copy (it may be the one that asked for this update)
-osascript -e 'tell application id "com.jarvisassistant.jarvis" to quit' >/dev/null 2>&1 || true
-for _ in $(seq 1 20); do pgrep -f "/Applications/JARVIS.app/Contents/MacOS/JARVIS" >/dev/null || break; sleep 0.5; done
-pkill -f "/Applications/JARVIS.app/Contents/MacOS/JARVIS" 2>/dev/null || true
+# quit the running copy (it may be the one that asked for this update), only if it is running: asking an
+# app that isn't running to quit can start it first
+if pgrep -f "$APP_BIN" >/dev/null; then
+  echo "Closing JARVIS…"
+  osascript -e 'tell application id "com.jarvisassistant.jarvis" to quit' >/dev/null 2>&1 &
+  for _ in $(seq 1 20); do pgrep -f "$APP_BIN" >/dev/null || break; sleep 0.5; done
+  pkill -f "$APP_BIN" 2>/dev/null || true
+fi
+echo "Installing into Applications…"
 rm -rf /Applications/JARVIS.app
 ditto "$MNT/JARVIS.app" /Applications/JARVIS.app
 hdiutil detach -quiet "$MNT" && MNT=""
 xattr -dr com.apple.quarantine /Applications/JARVIS.app 2>/dev/null || true
+echo "Signing with this Mac's JARVIS identity…"
 if sign_locally /Applications/JARVIS.app >/dev/null; then
   echo "Signed with this Mac's JARVIS identity: the permissions you give him stay through updates."
 else
   echo "Couldn't sign with this Mac's JARVIS identity; macOS may ask for his permissions again after updates."
 fi
-echo "Installed $(defaults read /Applications/JARVIS.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null | sed 's/^/Build /'). Opening JARVIS…"
-open /Applications/JARVIS.app
+echo "Installed $(defaults read /Applications/JARVIS.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null | sed 's/^/Build /')."
+if [ -z "${JARVIS_NO_OPEN:-}" ]; then
+  echo "Opening JARVIS…"
+  open /Applications/JARVIS.app
+fi

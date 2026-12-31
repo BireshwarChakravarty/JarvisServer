@@ -108,6 +108,36 @@ jobs:
           hdiutil create -quiet -volname "JARVIS Build $N" -srcfolder "$S" -ov -format UDBZ JARVIS-macOS.dmg
           echo "$N" > build-number.txt
           ls -la JARVIS-macOS.dmg
+      - name: Install it with the real installer (twice, as an update would)
+        if: matrix.runner == 'macos-26'
+        run: |
+          # the published installer, pointed at a local copy of the release: download with checksum,
+          # mount, copy into Applications, sign with this Mac's own identity
+          D="$RUNNER_TEMP/release"; mkdir -p "$D"
+          cp JARVIS-macOS.dmg "$D/"; (cd "$D" && shasum -a 256 JARVIS-macOS.dmg > SHA256SUMS.txt)
+          export JARVIS_RELEASE_BASE="file://$D" JARVIS_NO_OPEN=1
+          install_once() {
+            local start=$SECONDS
+            bash scripts/install-app.sh < /dev/null & local pid=$!
+            for _ in $(seq 1 600); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+            if kill -0 $pid 2>/dev/null; then
+              echo "::error::the installer was still running after 10 minutes"
+              ps -axo etime,command | grep -E "curl|hdiutil|osascript|ditto|codesign|security" | grep -v grep || true
+              kill $pid; return 1
+            fi
+            wait $pid
+            echo "installed in $((SECONDS - start))s"
+          }
+          install_once
+          codesign -dv --verbose=2 /Applications/JARVIS.app 2>&1 | grep -E "^(Identifier|Authority)="
+          codesign -dv --verbose=2 /Applications/JARVIS.app 2>&1 | grep -q "^Authority=JARVIS Local Signing" \
+            || { echo "::error::not signed with the Mac's JARVIS identity"; exit 1; }
+          codesign --verify /Applications/JARVIS.app
+          first=$(codesign -dr - /Applications/JARVIS.app 2>&1 | tail -1)
+          install_once                                  # an update: the same identity, so permissions stay
+          second=$(codesign -dr - /Applications/JARVIS.app 2>&1 | tail -1)
+          [ "$first" = "$second" ] || { echo "::error::the signature's requirement changed between installs"; exit 1; }
+          echo "same signing requirement both times: $second"
       - name: Keep the app
         if: matrix.runner == 'macos-26'
         uses: actions/upload-artifact@v4
