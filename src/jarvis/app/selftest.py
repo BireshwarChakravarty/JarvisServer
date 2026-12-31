@@ -686,8 +686,6 @@ def run() -> int:
         import time as _t
         from pathlib import Path as P
 
-        from AppKit import NSRunningApplication
-
         from jarvis.mac import windows
 
         doc = P(tempfile.mkdtemp()) / "jarvis-windows.txt"
@@ -695,11 +693,13 @@ def run() -> int:
         subprocess.run(["open", "-a", "TextEdit", str(doc)], capture_output=True, timeout=20)
         steps = []
         try:
-            for _ in range(40):
-                if NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.TextEdit"):
+            for _ in range(40):                 # the window server knows at once; AppKit's lists can lag here
+                try:
                     pid, _name = windows.target("TextEdit")
                     if windows.state(pid, "TextEdit")["windows"]:
                         break
+                except LookupError:
+                    pass
                 _t.sleep(0.5)
             r = windows.minimize("text edit")
             if not r.get("ok") or not r.get("minimized"):

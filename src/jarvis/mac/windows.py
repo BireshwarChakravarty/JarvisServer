@@ -66,7 +66,7 @@ def target(app: str = "", cfg=None, memory=None) -> tuple[int, str]:
             if pid in owners:
                 pool.append({"name": name, "display": "", "bundle": "", "path": "", "pid": pid})
             continue
-        if a.activationPolicy() != 0:       # regular apps only (not agents and helpers)
+        if a.activationPolicy() != 0 and pid not in owners:   # agents and helpers, unless a window is showing
             continue
         pool.append({"name": str(a.localizedName() or name), "display": "", "bundle": str(a.bundleIdentifier() or ""),
                      "path": str(a.bundleURL().path() if a.bundleURL() else ""), "pid": pid})
