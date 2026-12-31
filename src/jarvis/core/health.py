@@ -16,7 +16,9 @@ log = logging.getLogger("jarvis.health")
 
 # permissions whose loss quietly breaks something you'd notice
 IMPORTANT_PERMISSIONS = {"microphone": "hearing you", "accessibility": "hand control and 'do it for me'",
-                         "automation": "controlling your apps", "full_disk": "WhatsApp and mail"}
+                         "automation": "controlling your apps", "full_disk": "WhatsApp and mail",
+                         "camera": "seeing you and your gestures", "screen": "reading what's on screen",
+                         "notifications": "showing you notices"}
 
 
 def check(j) -> list[dict]:
@@ -47,6 +49,20 @@ def check(j) -> list[dict]:
         median = lat[len(lat) // 2]
         add("reply speed", median <= 4.0, f"typically {median:.1f} seconds from you finishing to his first word",
             "in Settings, choose the Fast reply mode or the Classic voice")
+    if cfg.get("vision.enabled", True):
+        cam_ok = bool(caps.get("camera", False))
+        add("camera", cam_ok, "" if cam_ok else (caps.get("camera_error") or "the camera isn't running"),
+            "switch on JARVIS in System Settings › Privacy & Security › Camera, or pick another camera in Settings")
+    try:
+        from jarvis.tools.registry import RECENT_FAILURES
+
+        day = [f for f in RECENT_FAILURES if time.time() - f["at"] < 86400]
+        if day:
+            names = ", ".join(sorted({f["tool"] for f in day})[:4])
+            add("actions", len(day) < 3, f"{len(day)} action{'s' if len(day) != 1 else ''} failed today ({names}); "
+                f"latest: {day[-1]['tool']}: {day[-1]['error'][:90]}", "ask me what went wrong with it")
+    except Exception:
+        pass
     failures = [t for t in getattr(j, "_turn_failures", []) if time.time() - t < 86400]
     add("brain", len(failures) < 3, f"{len(failures)} requests failed in the last day",
         "check Claude Code is signed in (Settings › Brain › Test)")
@@ -98,7 +114,7 @@ def summary(results: list[dict]) -> str:
     """One or two spoken sentences."""
     bad = problems(results)
     if not bad:
-        return "All systems are fine: hearing, voice, brain, permissions and disk."
+        return "All systems are fine: hearing, voice, camera, brain, permissions, recent actions and disk."
     first = bad[0]
     line = f"One thing needs you: {first['what']}, {first['detail']}. To fix it, {first['fix']}."
     if len(bad) > 1:

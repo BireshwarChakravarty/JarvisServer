@@ -23,7 +23,14 @@ SETTINGS_PANES = {
     "accessibility": "Privacy_Accessibility",
     "screen": "Privacy_ScreenCapture",
     "full_disk": "Privacy_AllFiles",
+    "notifications": "Notifications",
 }
+# Apps JARVIS drives with Apple Events: each asks "Allow JARVIS to control …?" once. Setup asks for all of
+# them in one go (opening each briefly, hidden, if it isn't running) so none interrupts later.
+AUTOMATION_TARGETS = [("com.apple.systemevents", "System Events"), ("com.apple.finder", "Finder"),
+                      ("com.apple.Music", "Music"), ("com.apple.MobileSMS", "Messages"), ("com.apple.Notes", "Notes"),
+                      ("com.apple.mail", "Mail"), ("com.apple.Safari", "Safari"), ("com.google.Chrome", "Google Chrome"),
+                      ("com.spotify.client", "Spotify"), ("com.apple.shortcuts.events", "Shortcuts Events")]
 
 CATALOG = [
     {"key": "microphone", "title": "Microphone", "why": "Hear “Hey Jarvis” and your voice", "required": True},
@@ -35,6 +42,8 @@ CATALOG = [
     {"key": "screen", "title": "Screen recording", "why": "“What's on my screen?”", "required": False},
     {"key": "accessibility", "title": "Accessibility", "why": "Hold ⌥ to talk, type text for you", "required": False},
     {"key": "full_disk", "title": "Full Disk Access", "why": "Read your WhatsApp chats (only if you use WhatsApp)",
+     "required": False},
+    {"key": "notifications", "title": "Notifications", "why": "Timers, reminders and notices when you're elsewhere",
      "required": False},
 ]
 
@@ -138,27 +147,100 @@ def _screen_request() -> bool:
 _automation_cache: dict[str, str] = {}
 
 
+def _installed(bundle: str) -> bool:
+    try:
+        from AppKit import NSWorkspace
+
+        return NSWorkspace.sharedWorkspace().URLForApplicationWithBundleIdentifier_(bundle) is not None
+    except Exception:
+        return False
+
+
+def _running(bundle: str) -> bool:
+    try:
+        from AppKit import NSRunningApplication
+
+        return bool(NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle))
+    except Exception:
+        return False
+
+
+def _ask_to_control(bundle: str, name: str) -> str:
+    """Send one harmless Apple Event (its version) so macOS asks "Allow JARVIS to control …?" now."""
+    import time
+
+    opened = False
+    if bundle not in ("com.apple.systemevents", "com.apple.shortcuts.events") and not _running(bundle):
+        subprocess.run(["open", "-g", "-j", "-b", bundle], capture_output=True, timeout=20)   # hidden, behind
+        opened = True
+        for _ in range(40):
+            if _running(bundle):
+                break
+            time.sleep(0.25)
+    proc = subprocess.run(["/usr/bin/osascript", "-e", f'tell application id "{bundle}" to return version'],
+                          capture_output=True, text=True, timeout=180)
+    if opened:
+        subprocess.run(["/usr/bin/osascript", "-e", f'tell application id "{bundle}" to quit'],
+                       capture_output=True, text=True, timeout=20)
+    if proc.returncode == 0:
+        return "granted"
+    return "denied" if ("-1743" in proc.stderr or "not allowed" in proc.stderr.lower()) else "unknown"
+
+
+def automation_targets() -> list[tuple[str, str]]:
+    return [(b, n) for b, n in AUTOMATION_TARGETS if b in ("com.apple.systemevents", "com.apple.shortcuts.events")
+            or _installed(b)]
+
+
 def _automation_probe(prompt: bool) -> str:
-    """Apple Events permission for System Events (the hub for most automation)."""
+    """Apple Events permission for the apps JARVIS controls. Asking (prompt=True) goes through all of them
+    at once; the result is System Events' (the hub for most automation), plus which others were refused."""
     if not prompt and "status" in _automation_cache:
         return _automation_cache["status"]
     if not prompt:
         return "unknown"
-    proc = subprocess.run(
-        ["/usr/bin/osascript", "-e", 'tell application "System Events" to return name of first process'],
-        capture_output=True, text=True, timeout=120)
-    if proc.returncode == 0:
-        status = "granted"
-    elif "-1743" in proc.stderr or "not allowed" in proc.stderr.lower():
-        status = "denied"
-    else:
-        status = "unknown"
-    # Finder too (trash/reveal) prompts separately. Email comes from Mailspring's local database: no prompt.
-    for app in ("Finder",):
-        subprocess.run(["/usr/bin/osascript", "-e", f'tell application "{app}" to return name'],
-                       capture_output=True, text=True, timeout=120)
+    results = {}
+    for bundle, name in automation_targets():
+        try:
+            results[name] = _ask_to_control(bundle, name)
+        except Exception as exc:
+            log.debug("automation %s: %s", name, exc)
+            results[name] = "unknown"
+    _automation_cache["apps"] = results
+    status = results.get("System Events", "unknown")
     _automation_cache["status"] = status
     return status
+
+
+def automation_refused() -> list[str]:
+    """Apps JARVIS was refused control of when setup asked (System Settings › Privacy › Automation fixes it)."""
+    return [n for n, st in (_automation_cache.get("apps") or {}).items() if st == "denied"]
+
+
+def _notifications() -> str:
+    import threading
+
+    try:
+        import UserNotifications as UN
+    except ImportError:
+        return "unavailable"
+    box, done = {}, threading.Event()
+
+    def got(settings):
+        box["s"] = int(settings.authorizationStatus())
+        done.set()
+    UN.UNUserNotificationCenter.currentNotificationCenter().getNotificationSettingsWithCompletionHandler_(got)
+    done.wait(5)
+    # 0 not determined · 1 denied · 2 authorised · 3 provisional · 4 ephemeral
+    return {0: "not_determined", 1: "denied", 2: "granted", 3: "granted", 4: "granted"}.get(box.get("s"), "unknown")
+
+
+def _notifications_request() -> bool:
+    import UserNotifications as UN
+
+    opts = UN.UNAuthorizationOptionAlert | UN.UNAuthorizationOptionSound | UN.UNAuthorizationOptionBadge
+    return _wait(lambda cb: UN.UNUserNotificationCenter.currentNotificationCenter()
+                 .requestAuthorizationWithOptions_completionHandler_(opts, cb))
 
 
 def _full_disk() -> str:
@@ -193,6 +275,7 @@ def status(key: str) -> str:
             "screen": _screen,
             "automation": lambda: _automation_probe(False),
             "full_disk": _full_disk,
+            "notifications": _notifications,
         }[key]()
     except Exception as exc:
         log.warning("permission status %s failed: %s", key, exc)
@@ -230,6 +313,8 @@ def request(key: str) -> str:
                 open_settings("automation")
         elif key == "full_disk":
             open_settings("full_disk")      # macOS has no prompt for this one: you switch it on in Settings
+        elif key == "notifications":
+            _notifications_request()
     except Exception as exc:
         log.warning("permission request %s failed: %s", key, exc)
     return status(key)
@@ -237,6 +322,24 @@ def request(key: str) -> str:
 
 def all_status() -> list[dict]:
     return [{**p, "status": status(p["key"])} for p in CATALOG]
+
+
+def request_all(keys: list[str] | None = None, progress=None) -> list[dict]:
+    """Ask for every permission JARVIS uses, one after another, so a fresh setup is one sitting: each
+    system prompt in turn; for the three macOS has no prompt for (Accessibility, Screen Recording, Full
+    Disk Access) the right page of System Settings opens. Already-granted ones are skipped."""
+    out = []
+    for p in CATALOG:
+        if keys and p["key"] not in keys:
+            continue
+        before = status(p["key"])
+        if progress:
+            progress(p["key"], "asking" if before != "granted" else "granted")
+        after = before if before == "granted" else request(p["key"])
+        out.append({**p, "status": after})
+        if progress:
+            progress(p["key"], after)
+    return out
 
 
 def open_settings(key: str) -> None:

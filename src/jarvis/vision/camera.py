@@ -40,12 +40,36 @@ class Camera:
             self.error = "opencv not installed (pip install 'jarvis-mac[vision]')"
             log.warning(self.error)
             return False
-        cap = cv2.VideoCapture(self.index, cv2.CAP_AVFOUNDATION) if hasattr(cv2, "CAP_AVFOUNDATION") \
-            else cv2.VideoCapture(self.index)
-        if not cap or not cap.isOpened():
-            cap = cv2.VideoCapture(self.index)
-        if not cap.isOpened():
-            self.error = "camera not available (check System Settings › Privacy & Security › Camera)"
+        # ask macOS first: OpenCV opening a camera never shows the permission prompt, it just fails
+        try:
+            from jarvis.mac import permissions
+
+            st = permissions.status("camera")
+            if st == "not_determined":
+                st = permissions.request("camera")
+            if st in ("denied", "restricted"):
+                self.error = "camera access is off (System Settings › Privacy & Security › Camera: switch on JARVIS)"
+                self.permission_denied = True
+                log.warning(self.error)
+                return False
+        except Exception as exc:
+            log.debug("camera permission check skipped: %s", exc)
+
+        def open_at(i):
+            c = cv2.VideoCapture(i, cv2.CAP_AVFOUNDATION) if hasattr(cv2, "CAP_AVFOUNDATION") else cv2.VideoCapture(i)
+            if not c or not c.isOpened():
+                c = cv2.VideoCapture(i)
+            return c if c is not None and c.isOpened() else None
+
+        cap = open_at(self.index)
+        if cap is None:                      # the chosen camera is gone (an iPhone camera, a display unplugged)
+            for i in (0, 1, 2):
+                if i != self.index and (cap := open_at(i)) is not None:
+                    log.info("camera %s unavailable: using camera %s", self.index, i)
+                    self.index = i
+                    break
+        if cap is None:
+            self.error = "no camera could be opened (is one connected and not in use by another app?)"
             log.warning(self.error)
             return False
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)

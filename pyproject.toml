@@ -82,6 +82,7 @@ requires = [
     "pyobjc-framework-Vision==13.0",
     "pyobjc-framework-CoreML==13.0",
     "pyobjc-framework-Security==13.0",
+    "pyobjc-framework-UserNotifications==13.0",
 ]
 permission.camera = "JARVIS recognises you, greets you when you sit down, reads your hand gestures and answers “what am I holding?”."
 permission.microphone = "JARVIS listens for “Hey Jarvis” and your voice commands. Audio is processed on this Mac."

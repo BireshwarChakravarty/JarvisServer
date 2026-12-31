@@ -291,7 +291,7 @@
 
   /* ───────────── senses ───────────── */
   const ICON = { microphone: "🎙", camera: "📷", calendar: "📅", reminders: "☑︎", contacts: "👤", automation: "⚙︎", screen: "🖥",
-                 accessibility: "⌥", full_disk: "💬" };
+                 accessibility: "⌥", full_disk: "💬", notifications: "🔔" };
   // switched on only in System Settings (no dialog): what to do there, and the stale-entry trap
   const SETTINGS_ONLY = {
     accessibility: "In Accessibility, switch JARVIS on.",
@@ -308,7 +308,7 @@
       row.innerHTML = `<div class="ic"></div><div><b></b><span></span></div><button class="st"></button>`;
       row.querySelector(".ic").textContent = ICON[p.key] || "•";
       row.querySelector("b").textContent = p.title;
-      if (!p.required && ["screen", "accessibility", "full_disk"].includes(p.key)) {
+      if (!p.required && ["full_disk"].includes(p.key)) {
         const o = document.createElement("em"); o.className = "opt"; o.textContent = "optional"; row.querySelector("b").appendChild(o);
       }
       row.querySelector("span").textContent = p.why;
@@ -363,13 +363,19 @@
   }
   $("allow-all").onclick = async () => {
     busy($("allow-all"), true);
-    for (const key of ["microphone", "camera", "calendar", "reminders", "contacts", "automation"]) {
+    // everything, in one sitting: each macOS dialog in turn (app control asks once for every app he drives),
+    // then Accessibility and Screen Recording, whose dialogs open the right page of System Settings
+    for (const key of ["microphone", "camera", "calendar", "reminders", "contacts", "notifications", "automation",
+                       "accessibility", "screen"]) {
       const p = S.permissions.find((x) => x.key === key);
       if (p && !["granted", "denied", "unavailable", "restricted"].includes(p.status)) await requestPerm(key);
     }
     busy($("allow-all"), false);
     const mic = S.permissions.find((x) => x.key === "microphone");
-    $("perm-hint").textContent = "Screen recording, Accessibility and Full Disk Access are optional. Turn them on later from Settings if you'd like.";
+    const left = S.permissions.filter((x) => x.status !== "granted" && x.key !== "full_disk" && x.status !== "unavailable");
+    $("perm-hint").textContent = left.length
+      ? `Still to switch on: ${left.map((x) => x.title).join(", ")}. Use each row's button; Accessibility and Screen Recording need a relaunch afterwards.`
+      : "All set. Full Disk Access is only needed to read WhatsApp. These stay granted across updates.";
     if (mic && mic.status === "granted") caption("Thank you. I can hear you now.");
   };
   let warnedMic = false;

@@ -3,6 +3,7 @@ input validation, risk gating (spoken confirmation) and HUD telemetry for free."
 from __future__ import annotations
 
 import asyncio
+import collections
 import base64
 import inspect
 import json
@@ -143,6 +144,10 @@ def _normalise(value: Any) -> str | list[dict]:
     return json.dumps(value, default=str, ensure_ascii=False)
 
 
+# the last failed actions (not "which one?" questions): diagnostics reports them
+RECENT_FAILURES: collections.deque = collections.deque(maxlen=50)
+
+
 class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
@@ -251,6 +256,7 @@ class ToolRegistry:
                 log.info("tool %s: %s", name, exc)
             else:
                 log.exception("tool %s failed", name)
+                RECENT_FAILURES.append({"tool": name, "error": f"{type(exc).__name__}: {exc}", "at": time.time()})
             result = ToolResult(f"{type(exc).__name__}: {exc}", is_error=True)
         elapsed = time.perf_counter() - started
         bus.emit(

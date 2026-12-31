@@ -97,3 +97,24 @@ def test_halves_in_spoken_durations():
     assert quick.duration("an hour and a half") == 5400
     assert quick.duration("ten minutes") == 600
     assert quick.duration("two and a half bananas") is None
+
+
+def test_diagnostics_reports_the_camera_and_failed_actions():
+    import time as _t
+    from types import SimpleNamespace
+
+    from jarvis.config import load_config
+    from jarvis.core import health
+    from jarvis.tools.registry import RECENT_FAILURES
+
+    j = SimpleNamespace(cfg=load_config(), capabilities={"camera": False, "camera_error": "camera access is off",
+                                                          "tts": "phonon", "stt": "parakeet", "wake_word": True},
+                        mic=object(), speaker=None, _turn_failures=[])
+    RECENT_FAILURES.clear()
+    for _ in range(3):
+        RECENT_FAILURES.append({"tool": "click_on_screen", "error": "RuntimeError: no match", "at": _t.time()})
+    bad = {r["what"]: r for r in health.problems(health.check(j))}
+    assert "camera" in bad and "access is off" in bad["camera"]["detail"]
+    assert "actions" in bad and "click_on_screen" in bad["actions"]["detail"]
+    assert not health.summary(health.check(j)).startswith("All systems")
+    RECENT_FAILURES.clear()

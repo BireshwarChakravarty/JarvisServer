@@ -183,6 +183,25 @@ def sleep_system() -> str:
 
 
 def notify(title: str, message: str, sound: str | None = "Glass") -> str:
+    try:                                          # JARVIS's own notification (its own switch in Settings)
+        import uuid
+
+        import UserNotifications as UN
+
+        content = UN.UNMutableNotificationContent.alloc().init()
+        content.setTitle_(title)
+        content.setBody_(message)
+        if sound:
+            content.setSound_(UN.UNNotificationSound.defaultSound())
+        req = UN.UNNotificationRequest.requestWithIdentifier_content_trigger_(str(uuid.uuid4()), content, None)
+        from jarvis.mac import permissions
+
+        if permissions.status("notifications") == "granted":
+            UN.UNUserNotificationCenter.currentNotificationCenter().addNotificationRequest_withCompletionHandler_(
+                req, None)
+            return "Notification shown."
+    except Exception:
+        pass
     script = f"display notification {q(message)} with title {q(title)}"
     if sound:
         script += f" sound name {q(sound)}"

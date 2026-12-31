@@ -144,7 +144,7 @@ class Jarvis:
 
         # Vision
         if cfg.get("vision.enabled", True) and not self.headless:
-            await self._start_vision()
+            spawn(self._start_vision())        # in the background: a camera prompt mustn't hold up the rest
 
         # MCP
         if cfg.get("mcp_servers"):
@@ -295,6 +295,18 @@ class Jarvis:
         return Guide(self.memory, find=se.find, resolve=se.resolve, frontmost=lambda: se.frontmost()[1],
                      look=se.signature, candidates=se.candidates)
 
+    async def _camera_when_allowed(self) -> None:
+        """Camera access was off: start the camera by itself as soon as it's switched on in Settings."""
+        from jarvis.mac import permissions
+
+        while True:
+            await asyncio.sleep(5)
+            if await asyncio.to_thread(permissions.status, "camera") == "granted":
+                log.info("camera access granted: starting the camera")
+                bus.emit("capabilities", camera=True)
+                await self._start_vision()
+                return
+
     def _load_stt(self) -> str | None:
         try:
             name = self.stt.load()
@@ -314,8 +326,12 @@ class Jarvis:
         self.camera = Camera(int(cfg.get("vision.camera_index", 0)), int(cfg.get("vision.fps", 15)))
         ok = await asyncio.to_thread(self.camera.start)
         self.capabilities["camera"] = ok
+        self.capabilities["camera_error"] = "" if ok else self.camera.error
+        bus.emit("capabilities", camera=ok)
         if not ok:
             self.boot(f"Camera unavailable: {self.camera.error}", False)
+            if getattr(self.camera, "permission_denied", False):
+                spawn(self._camera_when_allowed())
             return
         self.boot("Camera on")
         self.ctx.camera = self.camera
