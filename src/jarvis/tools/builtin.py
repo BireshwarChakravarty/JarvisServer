@@ -562,10 +562,12 @@ def check_whatsapp(ctx, chats: int = 6):
     from jarvis.mac import whatsapp
 
     try:
-        got = whatsapp.unread(max(1, min(int(chats or 6), 15)))
+        got = whatsapp.report(max(1, min(int(chats or 6), 15)), badge=whatsapp.dock_badge())
     except whatsapp.WhatsAppError as exc:
         return str(exc)
-    return got or "No unread WhatsApp messages."
+    if not got["chats"] and not got.get("note"):
+        return {"result": "No unread WhatsApp messages.", "data": got["data"]}
+    return got
 
 
 @tool("Read the latest messages in one WhatsApp chat (a person or a group, by name), both sides, e.g. "

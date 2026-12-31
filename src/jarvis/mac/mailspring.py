@@ -351,7 +351,7 @@ def make_sample(folder: Path, now: dt.datetime | None = None) -> Path:
     msg("m2", "acc2", "t2", ("Deals", "newsletter@shop.com"), "50% off everything", "Sale ends Sunday", lists=True,
         cats=("l-in", "f-all"))
     msg("m3", "acc1", "t3", ("Jordan Lee", "jordan@example.com"), "Car's ready", "Downstairs", unread=0)
-    msg("m4", "acc1", "t4", ("Rhodey", "rhodey@af.mil"), "Archived thread", "old", cats=("f-ar",))
+    msg("m4", "acc1", "t4", ("Casey Moore", "casey@example.com"), "Archived thread", "old", cats=("f-ar",))
     msg("m5", "acc1", "t5", ("Sam", "sam@example.com"), "Unsent draft", "draft", draft=1)
     con.commit()
     con.close()

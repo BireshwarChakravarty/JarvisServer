@@ -155,15 +155,23 @@ def _chat_rows(con, where: str = "", args=()) -> list[sqlite3.Row]:
 
 
 def _kind(row) -> int:
+    """Person, group, broadcast or status. The address decides first: newer WhatsApp versions use more
+    session types (communities, @lid people), and a chat must never vanish because its type is new."""
+    jid = (row["ZCONTACTJID"] or "") if "ZCONTACTJID" in row.keys() else ""
+    if jid.endswith("@g.us"):
+        return GROUP
+    if jid.endswith(("@broadcast", "@newsletter")) or jid.startswith("status@"):
+        return STATUS if jid.startswith("status@") else BROADCAST
     try:
-        return int(row["ZSESSIONTYPE"]) if "ZSESSIONTYPE" in row.keys() and row["ZSESSIONTYPE"] is not None else PERSON
+        t = int(row["ZSESSIONTYPE"]) if "ZSESSIONTYPE" in row.keys() and row["ZSESSIONTYPE"] is not None else PERSON
     except (TypeError, ValueError):
-        return PERSON
+        t = PERSON
+    return t if t in (PERSON, GROUP, BROADCAST, STATUS) else PERSON
 
 
 def _live(row) -> bool:
     keys = row.keys()
-    return not any(k in keys and row[k] for k in ("ZREMOVED", "ZHIDDEN")) and _kind(row) in (PERSON, GROUP)
+    return not ("ZREMOVED" in keys and row["ZREMOVED"]) and _kind(row) in (PERSON, GROUP)
 
 
 def _senders(con) -> tuple[dict, dict]:
@@ -212,15 +220,18 @@ def _messages(con, chat_pk: int, limit: int, incoming_only: bool = False) -> lis
 
 
 def _chat(row) -> dict:
-    return {"chat": row["ZPARTNERNAME"] or _digits(row["ZCONTACTJID"]) or "Unknown",
-            "group": _kind(row) == GROUP,
-            "unread": int(row["ZUNREADCOUNT"] or 0) if "ZUNREADCOUNT" in row.keys() else 0}
+    n = int(row["ZUNREADCOUNT"] or 0) if "ZUNREADCOUNT" in row.keys() else 0
+    out = {"chat": row["ZPARTNERNAME"] or _digits(row["ZCONTACTJID"]) or "Unknown",
+           "group": _kind(row) == GROUP, "unread": max(n, 1) if n else 0}
+    if n < 0:
+        out["marked_unread"] = True                     # "Mark as unread" stores -1, not a count
+    return out
 
 
 def unread(limit_chats: int = 8, path: Path | None = None) -> list[dict]:
     """Chats with unread messages, people before groups, newest first, each with what was said."""
     with _Snapshot(path) as con:
-        rows = [r for r in _chat_rows(con, "WHERE ZUNREADCOUNT > 0") if _live(r)]
+        rows = [r for r in _chat_rows(con, "WHERE ZUNREADCOUNT IS NOT NULL AND ZUNREADCOUNT != 0") if _live(r)]
         rows.sort(key=lambda r: (_kind(r) == GROUP,), reverse=False)        # stable: keeps newest first
         out = []
         for r in rows[:limit_chats]:
@@ -290,6 +301,71 @@ def recent(name: str, limit: int = 12, path: Path | None = None) -> dict | None:
         chat["messages"] = _messages(con, chat["pk"], limit)
     chat.pop("pk", None)
     return chat
+
+
+def freshness(path: Path | None = None) -> dict:
+    """How current WhatsApp's data on this Mac is: when its database last changed and its newest message."""
+    p = path or db_path()
+    out: dict = {}
+    try:
+        mt = max(Path(str(p) + s).stat().st_mtime for s in ("", "-wal") if Path(str(p) + s).exists())
+        out["updated"] = dt.datetime.fromtimestamp(mt).astimezone().isoformat(timespec="minutes")
+        out["minutes_ago"] = round((time.time() - mt) / 60, 1)
+    except (OSError, ValueError):
+        pass
+    try:
+        with _Snapshot(path) as con:
+            date = _date_col(con)
+            if date:
+                newest = _when(con.execute(f"SELECT MAX({date}) FROM ZWAMESSAGE").fetchone()[0])
+                if newest:
+                    out["newest_message"] = newest.astimezone().isoformat(timespec="minutes")
+    except WhatsAppError:
+        pass
+    return out
+
+
+def dock_badge() -> int | None:
+    """The unread number on WhatsApp's Dock icon (what WhatsApp itself counts), or None."""
+    try:
+        import ApplicationServices as AX
+        from AppKit import NSRunningApplication
+
+        dock = NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.dock")
+        if not dock:
+            return None
+        app = AX.AXUIElementCreateApplication(int(dock[0].processIdentifier()))
+        stack = [app]
+        while stack:
+            el = stack.pop()
+            err, role = AX.AXUIElementCopyAttributeValue(el, "AXRole", None)
+            if not err and role == "AXDockItem":
+                _, title = AX.AXUIElementCopyAttributeValue(el, "AXTitle", None)
+                if str(title or "").lower() == "whatsapp":
+                    err, badge = AX.AXUIElementCopyAttributeValue(el, "AXStatusLabel", None)
+                    digits = re.sub(r"\D", "", str(badge or "")) if not err else ""
+                    return int(digits) if digits else 0
+                continue
+            err, kids = AX.AXUIElementCopyAttributeValue(el, "AXChildren", None)
+            if not err and kids:
+                stack.extend(kids)
+    except Exception:
+        return None
+    return None
+
+
+def report(limit_chats: int = 8, path: Path | None = None, badge: int | None = None) -> dict:
+    """Unread chats plus how far to trust them: WhatsApp's own badge count and how fresh the data is."""
+    chats = unread(limit_chats, path)
+    total = sum(c["unread"] for c in chats if not c.get("archived"))
+    out: dict = {"chats": chats, "unread_messages": total, "data": freshness(path)}
+    if badge is not None:
+        out["whatsapp_badge"] = badge
+        if badge > total:
+            out["note"] = (f"WhatsApp's own icon shows {badge} unread but its data on this Mac has only {total}: "
+                           "the Mac app may still be syncing. Say so; don't say nothing needs attention. "
+                           "Opening WhatsApp on the Mac usually brings it up to date.")
+    return out
 
 
 def unread_people(path: Path | None = None) -> int | None:
@@ -461,8 +537,9 @@ def _composer_text() -> str | None:
 
 # ── a sample database, for the self-test and the tests ──────────────────
 def make_sample(folder: Path, now: dt.datetime | None = None) -> Path:
-    """A ChatStorage.sqlite shaped like WhatsApp's: Priya (2 unread), a family group (3 unread,
-    two senders), Happy (read), a status update row and an archived chat."""
+    """A ChatStorage.sqlite shaped like WhatsApp's: Priya (2 unread), a family group (3 unread, two
+    senders), Jordan (read), a status row, an archived chat, a chat marked unread (-1), a person on a
+    newer address type (@lid, unknown session type) and a channel (@newsletter, left out)."""
     now = now or dt.datetime.now(dt.UTC)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / DB_NAME
@@ -486,21 +563,27 @@ def make_sample(folder: Path, now: dt.datetime | None = None) -> Path:
         (3, 1, 0, 0, 0, PERSON, 0, t(60), "447700900456@s.whatsapp.net", "Jordan Lee"),
         (4, 1, 0, 0, 0, STATUS, 4, t(1), "status@broadcast", ""),
         (5, 1, 1, 0, 0, PERSON, 1, t(30), "447700900789@s.whatsapp.net", "Old Newsletter"),
+        (6, 1, 0, 0, 0, PERSON, -1, t(40), "447700900333@s.whatsapp.net", "Sam's Mum"),
+        (7, 1, 0, 0, 0, 7, 4, t(7), "123456789012345@lid", "Dev Patel"),
+        (8, 1, 0, 0, 0, PERSON, 9, t(1), "120363999999@newsletter", "Daily Deals Channel"),
     ])
     con.executemany("INSERT INTO ZWAGROUPMEMBER VALUES (?,?,?,?)", [
-        (1, 2, "Morgan", "447700900111@s.whatsapp.net"), (2, 2, "Rhodey", "447700900222@s.whatsapp.net")])
-    con.execute("INSERT INTO ZWAPROFILEPUSHNAME VALUES (1, '447700900123@s.whatsapp.net', 'Pep')")
+        (1, 2, "Robin", "447700900111@s.whatsapp.net"), (2, 2, "Alex", "447700900222@s.whatsapp.net")])
+    con.execute("INSERT INTO ZWAPROFILEPUSHNAME VALUES (1, '447700900123@s.whatsapp.net', 'Pri')")
     msgs = [
         (1, 0, 0, 1, None, t(9), "447700900123@s.whatsapp.net", None, "Did you see the contract?"),
         (2, 1, 0, 1, None, t(8), None, None, "Not yet"),
         (3, 0, 0, 1, None, t(6), "447700900123@s.whatsapp.net", None, "Can you sign it before 5?"),
         (4, 0, 0, 1, None, t(5), "447700900123@s.whatsapp.net", None, "It's urgent"),
-        (5, 0, 0, 2, 1, t(4), None, "Morgan", "Dinner at 7?"),
+        (5, 0, 0, 2, 1, t(4), None, "Robin", "Dinner at 7?"),
         (6, 0, 1, 2, 2, t(3), None, None, ""),
         (7, 0, 0, 2, 2, t(2), None, None, "I'm bringing dessert"),
         (8, 0, 0, 3, None, t(60), "447700900456@s.whatsapp.net", None, "Car's ready"),
         (9, 0, 0, 4, None, t(1), None, None, "status text"),
         (10, 0, 0, 5, None, t(30), None, None, "Weekly deals"),
+        (11, 0, 0, 6, None, t(40), None, None, "Call me when you can"),
+        (12, 0, 0, 7, None, t(7), None, "Dev", "Can you review the deck before 3?"),
+        (13, 0, 0, 8, None, t(1), None, None, "Today's offers"),
     ]
     con.executemany("INSERT INTO ZWAMESSAGE (Z_PK, ZISFROMME, ZMESSAGETYPE, ZCHATSESSION, ZGROUPMEMBER, ZMESSAGEDATE,"
                     " ZFROMJID, ZPUSHNAME, ZTEXT) VALUES (?,?,?,?,?,?,?,?,?)", msgs)
