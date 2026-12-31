@@ -406,7 +406,7 @@
     switch (e.type) {
       case "hello":
         owner = e.owner || ""; tick();
-        document.body.classList.toggle("vitals", !!e.vitals);
+        document.body.classList.toggle("no-vitals", e.vitals === false);
         (e.history || []).forEach((h) => handle({ ...h, replay: true }));
         setProtocols(e.protocols);
         if (e.camera) startCamera();
@@ -415,8 +415,7 @@
         break;
       case "boot":
         if (!booted) $("bootline").textContent = e.message;
-        // start-up steps show on the start-up line only; a problem stays in Activity, where it can be fixed
-        if (!e.replay && e.ok === false) activityRow("sys", e.message);
+        if (!e.replay) activityRow("sys", e.message);
         break;
       case "capabilities":
         if (e.camera) startCamera();

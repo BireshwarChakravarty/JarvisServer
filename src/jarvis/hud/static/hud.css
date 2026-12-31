@@ -282,12 +282,15 @@ body[data-state="listening"] #btn-mic { color: var(--gold); }
 .ask-confirm-text::first-letter { text-transform: uppercase; }
 .ask-confirm-hint { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .ask-confirm-actions { display: flex; gap: 6px; }
-.ask-confirm-actions .btn { padding: 8px 16px; min-height: 36px; border-radius: 12px; font: 500 13px var(--sans); cursor: pointer;
-  border: 1px solid rgb(var(--ice-rgb) / 0.22); background: transparent; color: var(--text); }
-.ask-confirm-actions .btn.gold { background: var(--gold); border-color: var(--gold); color: #1a1206; }
-.ask-confirm-actions .btn:hover { border-color: rgb(var(--ice-rgb) / 0.5); }
-.ask-confirm-actions .btn:focus-visible { outline: 2px solid var(--ice); outline-offset: 2px; }
+.ask-confirm-actions .btn { padding: 9px 16px; font-size: 13px; }       /* the house buttons, a size smaller */
 @media (max-width: 700px) { .ask-confirm { flex-wrap: wrap; } .ask-confirm-hint { display: none; } }
+/* buttons (shared: Settings, setup and the iPhone pairing page load this file for them) */
+.btn { font: 500 14px/1 var(--sans); padding: 13px 22px; border-radius: 999px; cursor: pointer; border: 1px solid transparent; transition: all 0.2s; }
+.btn.gold { background: var(--gold); color: var(--on-gold); }
+.btn.gold:hover { box-shadow: 0 0 30px rgb(var(--gold-rgb) / 0.45); }
+.btn.ghost { background: transparent; color: var(--text); border-color: var(--hair-2); }
+.btn.ghost:hover { background: rgb(var(--fg-rgb) / 0.05); }
+@keyframes fade { from { opacity: 0; } }
 @keyframes sheet { from { opacity: 0; transform: translateY(16px) scale(0.97); } }
 
 /* ───────── smaller screens ───────── */
@@ -366,7 +369,5 @@ body.unattended .zone .optics { opacity: 1; }
 /* `hidden` always wins: layout rules like `display: grid` must never resurrect a hidden element */
 [hidden] { display: none !important; }
 
-/* Build 1: a calmer room. The camera panel shows only when the camera is on (or needs fixing), and the
-   system meters only when asked for (app.vitals in Settings). */
-.optics:not(.live):not(.problem) { display: none; }
-body:not(.vitals) #vitals { display: none; }
+/* the system meters can be switched off (app.vitals: false) */
+body.no-vitals #vitals { display: none; }
