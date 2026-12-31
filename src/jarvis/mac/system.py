@@ -4,6 +4,8 @@ on other platforms so the rest of JARVIS can be developed and tested anywhere.""
 from __future__ import annotations
 
 import logging
+import os
+import re
 import platform
 import shlex
 import shutil
@@ -36,9 +38,72 @@ def run(cmd: list[str] | str, timeout: float = 20, check: bool = False, input_te
     return (proc.stdout or "").strip()
 
 
+class AutomationOff(PermissionError):
+    """JARVIS isn't allowed to control an app: said plainly, with where to allow it."""
+
+    expected = True
+
+    def __init__(self, app: str) -> None:
+        super().__init__(f"JARVIS isn't allowed to control {app}. Allow it in System Settings › Privacy & Security › "
+                         f"Automation › JARVIS, or press Allow all in JARVIS's Settings.")
+
+
+_ALLOWED: set[str] = set()
+_KNOWN_BUNDLES = {"system events": "com.apple.systemevents", "finder": "com.apple.finder"}
+
+
+def _bundle_for(name: str) -> str | None:
+    key = name.strip().lower()
+    if key in _KNOWN_BUNDLES:
+        return _KNOWN_BUNDLES[key]
+    try:
+        from jarvis.mac import apps
+
+        for a in apps.installed():
+            if key in (a["name"].lower(), a["display"].lower()) and a["bundle"]:
+                return a["bundle"]
+    except Exception:
+        pass
+    return None
+
+
+def _may_control(script: str) -> None:
+    """Before a script talks to an app: may JARVIS control it? Undecided → macOS asks now, in JARVIS's name,
+    and the script waits for the answer (instead of the prompt sitting behind windows until the script times
+    out). Refused → a clear message. Only inside the app (macOS attributes the prompt to it)."""
+    if os.environ.get("JARVIS_APP") != "1":
+        return
+    targets = {("id", b) for b in re.findall(r'application id "([^"]+)"', script)}
+    targets |= {("name", n) for n in re.findall(r'tell application "([^"]+)"', script)}
+    if re.search(r'tell (?:application )?process "', script):
+        targets.add(("name", "System Events"))
+    from jarvis.mac import permissions
+
+    for kind, value in targets:
+        bundle = value if kind == "id" else _bundle_for(value)
+        if not bundle or bundle in _ALLOWED or bundle == "com.jarvisassistant.jarvis":
+            continue
+        st = permissions.ae_permission(bundle)
+        if st == "not_running":
+            permissions._launch_hidden(bundle)           # it would be started by the script anyway
+            st = permissions.ae_permission(bundle)
+        if st == "not_determined":
+            st = permissions.ae_ask(bundle)
+        if st == "granted":
+            _ALLOWED.add(bundle)
+        elif st == "denied":
+            raise AutomationOff(value if kind == "name" else bundle)
+        elif st == "pending":
+            err = PermissionError(f"macOS is asking whether JARVIS may control {value}: answer its prompt (it may be "
+                                  "behind other windows), then ask again.")
+            err.expected = True
+            raise err
+
+
 def osascript(script: str, timeout: float = 20, language: str = "AppleScript") -> str:
     """Run AppleScript (or JavaScript for Automation) and return stdout."""
     require_mac()
+    _may_control(script)
     cmd = ["osascript", "-l", language, "-"]
     proc = subprocess.run(cmd, input=script, capture_output=True, text=True, timeout=timeout)
     if proc.returncode != 0:
@@ -66,10 +131,17 @@ def quit_app(name: str) -> str:
 
 
 def running_apps() -> list[str]:
-    out = osascript(
-        'tell application "System Events" to get name of every process whose background only is false'
-    )
-    return [a.strip() for a in out.split(",") if a.strip()]
+    """Apps with a Dock icon, from macOS's own list (no permission needed, never waits on a prompt)."""
+    try:
+        from AppKit import NSWorkspace
+
+        return sorted({str(a.localizedName()) for a in NSWorkspace.sharedWorkspace().runningApplications()
+                       if a.activationPolicy() == 0 and a.localizedName()})
+    except Exception:
+        out = osascript(
+            'tell application "System Events" to get name of every process whose background only is false'
+        )
+        return [a.strip() for a in out.split(",") if a.strip()]
 
 
 def frontmost_app(fallback: bool = True) -> str:

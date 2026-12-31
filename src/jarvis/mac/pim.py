@@ -44,16 +44,41 @@ class _EventKit:
             if self._store is None:
                 import EventKit
 
-                store = EventKit.EKEventStore.alloc().init()
-                self.ok_events = self._request(store, EventKit.EKEntityTypeEvent,
-                                               "requestFullAccessToEventsWithCompletion_")
-                self.ok_reminders = self._request(store, EventKit.EKEntityTypeReminder,
-                                                  "requestFullAccessToRemindersWithCompletion_")
-                self._store = store
+                self._store = EventKit.EKEventStore.alloc().init()
             return self._store
 
 
+    def allowed(self, entity: str) -> bool:
+        """Is reading this allowed right now? Checked every time, so access granted after JARVIS started
+        counts at once (it used to be decided once, at the first request, until he restarted)."""
+        import EventKit
+
+        store = self.store()
+        et = EventKit.EKEntityTypeEvent if entity == "event" else EventKit.EKEntityTypeReminder
+        st = int(EventKit.EKEventStore.authorizationStatusForEntityType_(et))
+        if st == 0:                                  # not asked yet: macOS asks now, for this kind only
+            self._request(store, et, "requestFullAccessToEventsWithCompletion_" if entity == "event"
+                          else "requestFullAccessToRemindersWithCompletion_")
+            st = int(EventKit.EKEventStore.authorizationStatusForEntityType_(et))
+        ok = st == 3                                 # full access
+        if entity == "event":
+            self.ok_events = ok
+        else:
+            self.ok_reminders = ok
+        return ok
+
+
 _ek = _EventKit()
+
+
+class AccessOff(PermissionError):
+    """macOS access is off for this: said plainly, with where to switch it on (no fallback that hangs)."""
+
+    expected = True
+
+    def __init__(self, what: str) -> None:
+        super().__init__(f"{what} access is off for JARVIS. Switch it on in System Settings › Privacy & Security › "
+                         f"{what}, or press Allow all in JARVIS's Settings.")
 
 
 def _eventkit_available() -> bool:
@@ -82,8 +107,15 @@ def _pydate(nsdate) -> dt.datetime | None:
     return dt.datetime.fromtimestamp(nsdate.timeIntervalSince1970()).astimezone()
 
 
+def _clock() -> str:
+    """24-hour (13:05) unless a 12-hour clock was chosen in Settings."""
+    from jarvis.voice import text as spoken
+
+    return "%H:%M" if spoken.CLOCK_24H else "%-I:%M %p"
+
+
 def _fmt_time(d: dt.datetime | None) -> str:
-    return d.strftime("%-I:%M %p") if d else ""
+    return d.strftime(_clock()) if d else ""
 
 
 # ═════════════════════════════════ Calendar ══════════════════════════════════
@@ -91,7 +123,7 @@ def events_between(start: dt.datetime, end: dt.datetime) -> list[dict]:
     require_mac()
     if _eventkit_available():
         store = _ek.store()
-        if _ek.ok_events:
+        if _ek.allowed("event"):
             pred = store.predicateForEventsWithStartDate_endDate_calendars_(_nsdate(start), _nsdate(end), None)
             out = []
             for e in store.eventsMatchingPredicate_(pred) or []:
@@ -107,6 +139,7 @@ def events_between(start: dt.datetime, end: dt.datetime) -> list[dict]:
                 })
             out.sort(key=lambda x: x["start"] or "")
             return out
+        raise AccessOff("Calendars")
     return _events_applescript(start, end)
 
 
@@ -152,32 +185,33 @@ def create_event(title: str, start: dt.datetime, end: dt.datetime, location: str
         import EventKit
 
         store = _ek.store()
-        if _ek.ok_events:
-            ev = EventKit.EKEvent.eventWithEventStore_(store)
-            ev.setTitle_(title)
-            ev.setStartDate_(_nsdate(start))
-            ev.setEndDate_(_nsdate(end))
-            if location:
-                ev.setLocation_(location)
-            if notes:
-                ev.setNotes_(notes)
-            cal = None
-            if calendar:
-                for c in store.calendarsForEntityType_(EventKit.EKEntityTypeEvent):
-                    if str(c.title()).lower() == calendar.lower():
-                        cal = c
-            ev.setCalendar_(cal or store.defaultCalendarForNewEvents())
-            ok, err = store.saveEvent_span_error_(ev, EventKit.EKSpanThisEvent, None)
-            if not ok:
-                raise RuntimeError(str(err))
-            return f"Added '{title}' on {start:%A %-d %B at %-I:%M %p}."
+        if not _ek.allowed("event"):
+            raise AccessOff("Calendars")
+        ev = EventKit.EKEvent.eventWithEventStore_(store)
+        ev.setTitle_(title)
+        ev.setStartDate_(_nsdate(start))
+        ev.setEndDate_(_nsdate(end))
+        if location:
+            ev.setLocation_(location)
+        if notes:
+            ev.setNotes_(notes)
+        cal = None
+        if calendar:
+            for c in store.calendarsForEntityType_(EventKit.EKEntityTypeEvent):
+                if str(c.title()).lower() == calendar.lower():
+                    cal = c
+        ev.setCalendar_(cal or store.defaultCalendarForNewEvents())
+        ok, err = store.saveEvent_span_error_(ev, EventKit.EKSpanThisEvent, None)
+        if not ok:
+            raise RuntimeError(str(err))
+        return f"Added '{title}' on {start.strftime('%A %-d %B at ' + _clock())}."
     cal_expr = f"calendar {q(calendar)}" if calendar else "first calendar whose writable is true"
     osascript(
         _as_date("d1", start) + _as_date("d2", end) +
         f'tell application "Calendar" to tell ({cal_expr}) to make new event with properties '
         f"{{summary:{q(title)}, start date:d1, end date:d2, location:{q(location)}, description:{q(notes)}}}"
     )
-    return f"Added '{title}' on {start:%A %-d %B at %-I:%M %p}."
+    return f"Added '{title}' on {start.strftime('%A %-d %B at ' + _clock())}."
 
 
 # ═════════════════════════════════ Reminders ═════════════════════════════════
@@ -185,28 +219,29 @@ def reminders(due_before: dt.datetime | None = None, limit: int = 25) -> list[di
     require_mac()
     if _eventkit_available():
         store = _ek.store()
-        if _ek.ok_reminders:
-            end = _nsdate(due_before) if due_before else None
-            pred = store.predicateForIncompleteRemindersWithDueDateStarting_ending_calendars_(None, end, None)
-            done = threading.Event()
-            box: dict[str, Any] = {"items": []}
+        if not _ek.allowed("reminder"):
+            raise AccessOff("Reminders")
+        end = _nsdate(due_before) if due_before else None
+        pred = store.predicateForIncompleteRemindersWithDueDateStarting_ending_calendars_(None, end, None)
+        done = threading.Event()
+        box: dict[str, Any] = {"items": []}
 
-            def cb(items):
-                box["items"] = list(items or [])
-                done.set()
+        def cb(items):
+            box["items"] = list(items or [])
+            done.set()
 
-            store.fetchRemindersMatchingPredicate_completion_(pred, cb)
-            done.wait(30)
-            out = []
-            for r in box["items"]:
-                comps = r.dueDateComponents()
-                due = None
-                if comps is not None and comps.date() is not None:
-                    due = _pydate(comps.date())
-                out.append({"title": str(r.title() or ""), "due": due.isoformat() if due else None,
-                            "list": str(r.calendar().title()) if r.calendar() else ""})
-            out.sort(key=lambda x: (x["due"] is None, x["due"] or ""))
-            return out[:limit]
+        store.fetchRemindersMatchingPredicate_completion_(pred, cb)
+        done.wait(30)
+        out = []
+        for r in box["items"]:
+            comps = r.dueDateComponents()
+            due = None
+            if comps is not None and comps.date() is not None:
+                due = _pydate(comps.date())
+            out.append({"title": str(r.title() or ""), "due": due.isoformat() if due else None,
+                        "list": str(r.calendar().title()) if r.calendar() else ""})
+        out.sort(key=lambda x: (x["due"] is None, x["due"] or ""))
+        return out[:limit]
     out = osascript(
         'set output to ""\n'
         'tell application "Reminders"\n'
@@ -226,27 +261,28 @@ def create_reminder(title: str, due: dt.datetime | None = None, notes: str = "",
         import Foundation
 
         store = _ek.store()
-        if _ek.ok_reminders:
-            r = EventKit.EKReminder.reminderWithEventStore_(store)
-            r.setTitle_(title)
-            if notes:
-                r.setNotes_(notes)
-            cal = None
-            if list_name:
-                for c in store.calendarsForEntityType_(EventKit.EKEntityTypeReminder):
-                    if str(c.title()).lower() == list_name.lower():
-                        cal = c
-            r.setCalendar_(cal or store.defaultCalendarForNewReminders())
-            if due:
-                comps = Foundation.NSDateComponents.alloc().init()
-                comps.setYear_(due.year); comps.setMonth_(due.month); comps.setDay_(due.day)
-                comps.setHour_(due.hour); comps.setMinute_(due.minute)
-                r.setDueDateComponents_(comps)
-                r.addAlarm_(EventKit.EKAlarm.alarmWithAbsoluteDate_(_nsdate(due)))
-            ok, err = store.saveReminder_commit_error_(r, True, None)
-            if not ok:
-                raise RuntimeError(str(err))
-            return f"Reminder set: {title}" + (f" for {due:%a %-d %b, %-I:%M %p}." if due else ".")
+        if not _ek.allowed("reminder"):
+            raise AccessOff("Reminders")
+        r = EventKit.EKReminder.reminderWithEventStore_(store)
+        r.setTitle_(title)
+        if notes:
+            r.setNotes_(notes)
+        cal = None
+        if list_name:
+            for c in store.calendarsForEntityType_(EventKit.EKEntityTypeReminder):
+                if str(c.title()).lower() == list_name.lower():
+                    cal = c
+        r.setCalendar_(cal or store.defaultCalendarForNewReminders())
+        if due:
+            comps = Foundation.NSDateComponents.alloc().init()
+            comps.setYear_(due.year); comps.setMonth_(due.month); comps.setDay_(due.day)
+            comps.setHour_(due.hour); comps.setMinute_(due.minute)
+            r.setDueDateComponents_(comps)
+            r.addAlarm_(EventKit.EKAlarm.alarmWithAbsoluteDate_(_nsdate(due)))
+        ok, err = store.saveReminder_commit_error_(r, True, None)
+        if not ok:
+            raise RuntimeError(str(err))
+        return f"Reminder set: {title}" + (f" for {due.strftime('%a %-d %b, ' + _clock())}." if due else ".")
     props = f"{{name:{q(title)}, body:{q(notes)}"
     script = ""
     if due:
@@ -270,7 +306,50 @@ class AmbiguousContact(RuntimeError):
         super().__init__(f"Several contacts match {name!r}: {shown}. Ask which one they mean.")
 
 
+def _contacts_framework() -> bool:
+    import os
+
+    if not IS_MAC or os.environ.get("JARVIS_APP") != "1":
+        return False
+    try:
+        import Contacts  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def _cn_people(name: str) -> list:
+    """People matching a name, through the Contacts framework (asks for access once, if it's undecided)."""
+    import Contacts as CN
+
+    st = int(CN.CNContactStore.authorizationStatusForEntityType_(CN.CNEntityTypeContacts))
+    store = CN.CNContactStore.alloc().init()
+    if st == 0:                                    # not asked yet: macOS asks now
+        done, box = threading.Event(), {}
+
+        def cb(granted, error):
+            box["ok"] = bool(granted)
+            done.set()
+        store.requestAccessForEntityType_completionHandler_(CN.CNEntityTypeContacts, cb)
+        done.wait(120)
+        st = 3 if box.get("ok") else 2
+    if st not in (3, 4):                           # authorised, or limited to some contacts
+        raise AccessOff("Contacts")
+    keys = [CN.CNContactGivenNameKey, CN.CNContactFamilyNameKey, CN.CNContactPhoneNumbersKey,
+            CN.CNContactEmailAddressesKey, CN.CNContactOrganizationNameKey]
+    found, _err = store.unifiedContactsMatchingPredicate_keysToFetch_error_(
+        CN.CNContact.predicateForContactsMatchingName_(name), keys, None)
+    return list(found or [])
+
+
+def _cn_name(c) -> str:
+    full = " ".join(p for p in (str(c.givenName() or ""), str(c.familyName() or "")) if p)
+    return full or str(c.organizationName() or "")
+
+
 def contact_names(name: str) -> list[str]:
+    if _contacts_framework():
+        return [n for n in (_cn_name(c) for c in _cn_people(name)) if n]
     out = osascript(
         'tell application "Contacts"\n'
         f"  set ps to (every person whose name contains {q(name)})\n"
@@ -308,6 +387,13 @@ def find_contact(name: str) -> dict:
     if not chosen:
         return {}
     name = chosen
+    if _contacts_framework():
+        for c in _cn_people(name):
+            if _cn_name(c) == name:
+                phones = [str(p.value().stringValue()) for p in (c.phoneNumbers() or [])]
+                emails = [str(e.value()) for e in (c.emailAddresses() or [])]
+                return {"name": name, "phone": phones[0] if phones else "", "email": emails[0] if emails else ""}
+        return {}
     out = osascript(
         'tell application "Contacts"\n'
         f"  set ps to (every person whose name is {q(name)})\n"

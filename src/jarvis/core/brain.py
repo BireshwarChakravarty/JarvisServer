@@ -118,7 +118,7 @@ class Brain:
         if summaries:
             lines = []
             for s in summaries:
-                when = dt.datetime.fromtimestamp(s["started"]).strftime("%a %-d %b %-I:%M %p")
+                when = dt.datetime.fromtimestamp(s["started"]).strftime("%a %-d %b %H:%M")
                 lines.append(f"- {when}: {s['summary']}")
             parts.append("Recent conversations:\n" + "\n".join(lines))
         if not parts:

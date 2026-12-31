@@ -293,6 +293,8 @@
   const ICON = { microphone: "🎙", camera: "📷", calendar: "📅", reminders: "☑︎", contacts: "👤", automation: "⚙︎", screen: "🖥",
                  accessibility: "⌥", full_disk: "💬", notifications: "🔔" };
   // switched on only in System Settings (no dialog): what to do there, and the stale-entry trap
+  // answered somewhere other than a dialog
+  const ELSEWHERE = { notifications: "macOS asks with a notification of its own, top right: choose Options, then Allow." };
   const SETTINGS_ONLY = {
     accessibility: "In Accessibility, switch JARVIS on.",
     screen: "In Screen & System Audio Recording, switch JARVIS on.",
@@ -326,6 +328,8 @@
         row.appendChild(again); row.classList.add("two");
       } else if (p.status !== "granted" && SETTINGS_ONLY[p.key]) {
         row.querySelector("span").textContent = `${p.why}. ${SETTINGS_ONLY[p.key]}`;
+      } else if (p.status !== "granted" && ELSEWHERE[p.key] && asked.has(p.key)) {
+        row.querySelector("span").textContent = `${p.why}. ${ELSEWHERE[p.key]}`;
       }
       box.appendChild(row);
     });

@@ -415,21 +415,29 @@ def run() -> int:
                                "and the pill's appearing still don't activate it)")
         return "available: the pill appears, and is clicked, without activating JARVIS"
 
-    @check("permissions: app control is read straight from macOS, app by app, without a prompt", required=False,
-           timeout=90)
+    @check("permissions: app control is read straight from macOS (matching what really happens), and an unanswered "
+           "prompt never hangs a request", required=False, timeout=120)
     def _():
+        import subprocess
+
         from jarvis.mac import permissions
 
         se = permissions.ae_permission("com.apple.systemevents")
         if se == "not_running":
             permissions._launch_hidden("com.apple.systemevents")
             se = permissions.ae_permission("com.apple.systemevents")
-        apps = permissions.automation_status()
-        if se != "granted":       # the build check grants JARVIS control of System Events before this runs
-            raise RuntimeError(f"System Events reads {se!r} though it was granted; all: {apps}")
-        if permissions.status("automation") != "granted":
-            raise RuntimeError(f"the app-control row would read {permissions.status('automation')!r}")
-        return f"System Events: granted (as set up) · {apps}"
+        try:
+            really = subprocess.run(["/usr/bin/osascript", "-e", 'tell application "System Events" to return 1'],
+                                    capture_output=True, text=True, timeout=8).returncode == 0
+        except subprocess.TimeoutExpired:
+            really = False                       # waiting on a prompt nobody here can answer
+        if really != (se == "granted"):
+            raise RuntimeError(f"JARVIS reads {se!r} but a script to System Events {'worked' if really else 'did not'}")
+        asked = permissions.ae_ask("com.apple.systemevents", seconds=5)
+        if asked not in ("granted", "denied", "pending"):
+            raise RuntimeError(f"asking came back {asked!r}")
+        return (f"System Events: {se} (a real script {'worked' if really else 'was held at the prompt'}) · asking: "
+                f"{asked} after at most 5 s · all apps: {permissions.automation_status()}")
 
     @check("permissions: macOS answers JARVIS's notification request (a prompt, or a clear reason)", required=False,
            timeout=60)

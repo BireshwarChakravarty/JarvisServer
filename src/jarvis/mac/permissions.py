@@ -50,8 +50,8 @@ CATALOG = [
 IS_MAC = sys.platform == "darwin"
 
 
-def _wait(register) -> bool:
-    """Call register(callback) and block until the system calls back (granted?)."""
+def _wait(register, seconds: float = 300) -> bool:
+    """Call register(callback) and block until the system calls back (granted?), at most `seconds`."""
     done = threading.Event()
     box = {"ok": False}
 
@@ -60,7 +60,7 @@ def _wait(register) -> bool:
         done.set()
 
     register(cb)
-    done.wait(300)
+    done.wait(seconds)
     return box["ok"]
 
 
@@ -198,6 +198,19 @@ def ae_permission(bundle: str, ask: bool = False) -> str:
     return {0: "granted", -1743: "denied", -1744: "not_determined", -600: "not_running"}.get(int(r), "unknown")
 
 
+def ae_ask(bundle: str, seconds: float = 90.0) -> str:
+    """Ask macOS (its "Allow JARVIS to control …?" prompt), waiting at most `seconds` for an answer: an ignored
+    prompt mustn't hold a request up for ever. 'pending' if it's still unanswered."""
+    box: dict = {}
+
+    def run():
+        box["st"] = ae_permission(bundle, ask=True)
+    t = threading.Thread(target=run, daemon=True, name=f"ask-control-{bundle}")
+    t.start()
+    t.join(seconds)
+    return box.get("st", "pending")
+
+
 def _launch_hidden(bundle: str) -> bool:
     import time
 
@@ -219,7 +232,7 @@ def _ask_to_control(bundle: str, name: str) -> str:
     if st == "not_running":
         opened = _launch_hidden(bundle)
     try:
-        return ae_permission(bundle, ask=True)
+        return ae_ask(bundle)
     finally:
         if opened and bundle not in ("com.apple.systemevents", "com.apple.finder"):
             subprocess.run(["/usr/bin/osascript", "-e", f'tell application id "{bundle}" to quit'],
@@ -297,11 +310,14 @@ def _notifications() -> str:
 
 
 def _notifications_request() -> bool:
+    """macOS asks with a notification of its own, top right ("JARVIS would like to send you notifications",
+    Allow under Options). Easy to miss, so this waits only a short while: "Allow all" carries on, and the row
+    says where to answer it (or opens the right page of System Settings)."""
     import UserNotifications as UN
 
     opts = UN.UNAuthorizationOptionAlert | UN.UNAuthorizationOptionSound | UN.UNAuthorizationOptionBadge
     return _wait(lambda cb: UN.UNUserNotificationCenter.currentNotificationCenter()
-                 .requestAuthorizationWithOptions_completionHandler_(opts, cb))
+                 .requestAuthorizationWithOptions_completionHandler_(opts, cb), seconds=25)
 
 
 def _full_disk() -> str:
@@ -411,8 +427,11 @@ def open_settings(key: str) -> None:
     pane = SETTINGS_PANES.get(key)
     if not pane or not IS_MAC:
         return
-    subprocess.run(["/usr/bin/open", f"x-apple.systempreferences:com.apple.preference.security?{pane}"],
-                   capture_output=True)
+    if key == "notifications":                   # its own page, not Privacy & Security: JARVIS's entry there
+        url = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.jarvisassistant.jarvis"
+    else:
+        url = f"x-apple.systempreferences:com.apple.preference.security?{pane}"
+    subprocess.run(["/usr/bin/open", url], capture_output=True)
 
 
 def signing_kind(bundle) -> str:
