@@ -596,6 +596,47 @@ def run() -> int:
             raise RuntimeError(f"verdicts {res}")
         return " · ".join(f"{v}: {k} {s:.2f}" for v, (k, s) in res.items())
 
+    @check("learn my voice: phrases read in a stand-in voice are heard, mishearings become corrections, "
+           "Voice ID learns the voice", required=False, timeout=300)
+    def _():
+        import tempfile
+        from pathlib import Path as P
+
+        from jarvis.voice import training
+        from jarvis.voice.speaker import VoiceID
+
+        tts, stt = state["phonon"], state["stt"]
+        phrases = training.phrases(["NFM"], ["Internal - MIB"])
+        tts.set_voice("hugh")                                   # the person reading, played by Hugh
+        heard, fixes, prints = [], {}, []
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                vid = VoiceID(state["cfg"].models_dir, P(tmp) / "vp.json")
+                if not vid.load():
+                    raise RuntimeError("Voice ID model didn't load")
+                for ph in phrases:
+                    audio = resample(tts.synth(ph), tts.sample_rate)
+                    text = stt.transcribe(audio)
+                    heard.append(text)
+                    fixes.update(training.corrections(ph, text))
+                    prints.append(vid.model.embed(audio))
+                vid.profile.enrol(prints)
+                tts.set_voice("edwin")                          # JARVIS himself: must not pass as the reader
+                him = vid.check(resample(tts.synth("Good evening. Your review has moved to fourteen thirty."),
+                                         tts.sample_rate), learn=False)
+                tts.set_voice("hugh")
+                again = vid.check(resample(tts.synth("Hey Jarvis, what's the weather like today?"), tts.sample_rate),
+                                  learn=False)
+        finally:
+            tts.set_voice("edwin")
+        if again[0] != "you":
+            raise RuntimeError(f"the reader wasn't recognised afterwards: {again}")
+        if him[0] == "you":
+            raise RuntimeError(f"JARVIS's own voice passed as the reader: {him}")
+        exact = sum(1 for ph, h in zip(phrases, heard) if not training.corrections(ph, h))
+        return (f"{exact} of {len(phrases)} heard without a correction · learned {fixes or 'nothing'} · reader: you "
+                f"{again[1]:.2f} · JARVIS's voice: {him[0]} {him[1]:.2f}")
+
     @check("ears: echo cancellation buffers (Apple voice processing)", timeout=60)
     def _():
         import AVFoundation as AV

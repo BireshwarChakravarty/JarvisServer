@@ -37,6 +37,28 @@ from jarvis.tools.registry import registry
 
 log = logging.getLogger("jarvis")
 
+
+def talking_over(rms: float, speech: bool, echo: list, floor: float, louder: float, echo_cancelled: bool) -> bool:
+    """Is this bit of sound you talking over him? Speech, loud enough, and clearly louder than his own voice
+    usually is in the mic lately (`echo`). Until his level is known, only echo cancellation makes it safe.
+    Pure: unit-tested."""
+    if not speech or rms < floor:
+        return False
+    if len(echo) >= 6:
+        return rms >= max(floor, float(np.percentile(echo, 80)) * louder)
+    return echo_cancelled
+
+
+def _is_default_device(name: str, kind: str) -> bool:
+    """Is the device you picked the one macOS uses by default anyway? (Then echo cancellation can stay on.)"""
+    try:
+        import sounddevice as sd
+
+        d = sd.query_devices(kind=kind)
+        return bool(d) and str(d.get("name", "")).strip().lower() == str(name).strip().lower()
+    except Exception:
+        return False
+
 YES = re.compile(r"\b(yes|yeah|yep|yup|sure|do it|go ahead|confirm(ed)?|proceed|affirmative|please do|ok(ay)?|"
                  r"absolutely|of course|send it|go for it|correct|right)\b", re.IGNORECASE)
 NO = re.compile(r"\b(no|nope|nah|cancel|don'?t|stop|negative|wait|hold on|never ?mind|abort)\b", re.IGNORECASE)
@@ -240,10 +262,11 @@ class Jarvis:
         if not IS_MAC or not cfg.get("voice.echo_cancellation", True):
             self.capabilities["echo_cancellation"] = False
             return None
-        if cfg.get("voice.input_device") or cfg.get("voice.output_device"):
+        chosen = [(cfg.get("voice.input_device"), "input"), (cfg.get("voice.output_device"), "output")]
+        if any(name and not _is_default_device(name, kind) for name, kind in chosen):
             # voice processing drives the system default devices; respect a device you picked
             self.capabilities["echo_cancellation"] = False
-            self.boot("Echo cancellation: off (a specific microphone or speaker is selected)", None)
+            self.boot("Echo cancellation: off (a microphone or speaker other than the Mac's default is selected)", None)
             return None
         from jarvis.voice.apple_io import VoiceIO
 
@@ -489,6 +512,9 @@ class Jarvis:
         """How sure the detector must be. Apple's echo-cancelled audio scores "Hey Jarvis" a little lower
         than raw audio, so it gets its own (slightly lower) bar."""
         base = float(self.cfg.get("voice.wake_threshold", 0.5))
+        learned = self.memory.get("wake_threshold_learned") if self.memory is not None else None
+        if learned:
+            base = min(base, float(learned))         # from voice training: "Hey Jarvis" in your voice
         if self.echo_cancelled:
             return float(self.cfg.get("voice.wake_threshold_echo_cancelled", min(base, 0.4)))
         return base
@@ -532,6 +558,12 @@ class Jarvis:
                 heard.append(frame)
                 if self.vad is not None and self.vad.is_speech(frame):
                     self._room_speech_at = time.monotonic()     # people talking: announcements wait
+                if self._training:
+                    # learning your voice: "Hey Jarvis" in the phrases isn't a request; how strongly it
+                    # registers is what's wanted
+                    self.wake.process(frame, threshold=9.0)
+                    self._train_wake = max(self._train_wake, float(self.wake.last_score or 0.0))
+                    continue
                 woke = self.wake.process(frame, threshold=self._wake_threshold())
                 score, now = self.wake.last_score, time.monotonic()
                 if not woke and score >= float(self.cfg.get("voice.wake_near_miss", 0.12)):
@@ -595,7 +627,8 @@ class Jarvis:
         pending_text = first_text
         carried = ""                               # what you'd said before carrying on (see _monitor_barge_in)
         heard = None                               # the audio of what you said (for reading your tone)
-        your_level = 0.0                           # how loud you were when you asked: follow-ups must match it
+        # how loud you were when you asked: follow-ups must match it (from voice training until you've spoken)
+        your_level = float(self.memory.get("voice_level", 0.0) or 0.0)
         ack_if_pause, self._ack_if_pause = getattr(self, "_ack_if_pause", False), False
         first_window = time.monotonic() + 6.0      # how long the first listen waits for you in all
         window = first_window                      # the current listen's deadline (first, then each follow-up)
@@ -781,60 +814,105 @@ class Jarvis:
         return refuse
 
     async def learn_voice(self) -> str:
-        """Siri-style voice setup: five phrases, each a voiceprint; one that doesn't match the others
-        (someone else spoke, a door slammed) is asked again."""
-        from jarvis.voice.audio import drain, record_utterance, settle
+        return await self.train_voice()
 
-        vid = self.voice_id
-        if vid is None or not vid.model.available:
-            return "Voice ID isn't ready yet: its model is still downloading. Try again in a minute."
-        if self.mic is None or self.mic.muted or self.speaker is None:
+    async def train_voice(self) -> str:
+        """Learn your voice in one sitting (jarvis/voice/training.py): eight phrases, shown on screen and
+        said aloud. From them: Voice ID (he answers only you, and knows you when you talk over him), the
+        names and commands recognition gets wrong for you (corrected from then on), how loudly you speak,
+        and how strongly "Hey Jarvis" registers. A reading that doesn't sound like the others is asked again."""
+        from jarvis.voice import training
+        from jarvis.voice.audio import drain, frame_rms, record_utterance, settle
+
+        if self.mic is None or self.mic.muted or self.speaker is None or self.stt is None:
             return "I need the microphone on to learn your voice."
+        vid = self.voice_id if (self.voice_id is not None and self.voice_id.model.available) else None
         t = self.cfg.get("owner.title", "sir")
-        phrases = ["Hey Jarvis, what's the weather like today?", "Hey Jarvis, what's on my calendar this afternoon?",
-                   "Hey Jarvis, play some music in the living room.", "Hey Jarvis, remind me to call my mother tomorrow.",
-                   "Hey Jarvis, how long will it take me to get to work?"]
-        prints: list = []
-        bus.emit("voice_id", phase="learning", step=0, total=len(phrases))
-        self.speaker.enqueue(f"Of course, {t}. I'll ask you to say five short phrases, in your normal voice.")
+        try:
+            from jarvis.voice import names as _names
+
+            known = await asyncio.to_thread(_names.known_names, 0.0)
+        except Exception:
+            known = {}
+        phrases = training.phrases(known.get("apps"), known.get("WhatsApp chats"))
+        prints, levels, wake_scores, heard_ok, learned = [], [], [], 0, {}
+        bus.emit("voice_training", phase="start", total=len(phrases), phrases=phrases)
+        self.speaker.enqueue(f"Of course, {t}. Eight short phrases, in your normal voice. Say each one after the tone.")
         q = self.mic.subscribe()
-        self._asking += 1                  # your speech now answers him: not you carrying on (see below)
+        self._asking += 1                  # your speech now answers him: not you carrying on
+        self._training = True
         try:
             i, tries = 0, 0
             while i < len(phrases):
-                self.speaker.enqueue(("Please say: " if i == 0 else "Now: ") + phrases[i] + " After the tone.")
+                phrase = phrases[i]
+                bus.emit("voice_training", phase="prompt", step=i + 1, total=len(phrases), phrase=phrase)
+                self.speaker.enqueue(("Please say: " if i == 0 else "") + phrase)
                 await self.speaker.wait_done(timeout=20)
-                # everything the mic heard while he spoke is his voice, not yours: throw it away, or the
-                # listen below "hears" that backlog at once and never waits for you
                 await asyncio.sleep(0.15)
-                drain(q)
-                self.speaker.play_tone("wake")             # your turn
+                drain(q)                       # his voice, not yours
+                self.speaker.play_tone("wake")
                 await asyncio.sleep(0.25)
                 drain(q)
                 await settle(q, self.vad, quiet=0.2, max_wait=0.6, tail=0.3)
-                bus.emit("voice_id", phase="listening", step=i + 1, total=len(phrases), phrase=phrases[i])
+                self._train_wake = 0.0
+                bus.emit("voice_training", phase="listening", step=i + 1, total=len(phrases), phrase=phrase)
                 bus.emit("state", state="listening")
                 audio = await record_utterance(q, self.vad, start_timeout=10, end_silence=1.0, max_seconds=10,
                                                rel_floor=0.0)
-                v = await asyncio.to_thread(vid.model.embed, audio) if audio is not None else None
+                v = await asyncio.to_thread(vid.model.embed, audio) if (audio is not None and vid) else None
                 odd = v is not None and len(prints) >= 2 and float(np.mean([p @ v for p in prints])) < 0.35
-                if v is None or odd:
+                if audio is None or odd:
                     tries += 1
                     if tries > 3:
                         return "I couldn't hear you clearly enough. Let's try again somewhere quieter."
-                    self.speaker.enqueue("I didn't quite catch that. Once more, please." if v is None else
+                    self.speaker.enqueue("I didn't quite catch that. Once more, please." if audio is None else
                                          "That didn't sound like the same voice. Once more, please.")
                     continue
-                prints.append(v)
+                text = await asyncio.to_thread(self.stt.transcribe, audio)
+                fixes = training.corrections(phrase, text)
+                learned.update(fixes)
+                if v is not None:
+                    prints.append(v)
+                pcm = (audio * 32768).astype(np.int16)
+                lv = [frame_rms(pcm[k:k + 1280]) for k in range(0, len(pcm) - 1280, 1280)]
+                if lv:
+                    levels.append(float(np.percentile(lv, 80)))
+                wake_scores.append(self._train_wake)
+                exact = not fixes and training._strip_wake(training._words(text)) == training._words(
+                    re.sub(r"^\s*hey\s+jarvis[,!.]?\s*", "", phrase, flags=re.IGNORECASE))
+                heard_ok += 1 if exact else 0
+                bus.emit("voice_training", phase="heard", step=i + 1, total=len(phrases), phrase=phrase,
+                         heard=text, exact=exact, learned=fixes)
                 i += 1
         finally:
+            self._training = False
             self._asking -= 1
             self.mic.unsubscribe(q)
-        vid.profile.enrol(prints)
-        self.capabilities["voice_id"] = vid.active
-        bus.emit("voice_id", phase="done", total=len(prints))
-        return (f"Thank you, {t}. I know your voice now, and I'll answer only you. "
-                "I'll keep learning it as we talk. Say “forget my voice” to undo this.")
+        if vid is not None and len(prints) >= 3:
+            vid.profile.enrol(prints)
+            self.capabilities["voice_id"] = vid.active
+        self.memory.set("voice_trained", time.time())
+        if learned:
+            self.memory.set("hearing_fixes", training.merge(self.memory.get("hearing_fixes", {}) or {}, learned))
+        if levels:
+            self.memory.set("voice_level", float(np.median(levels)))
+        wake = float(np.median(wake_scores)) if wake_scores else 0.0
+        base = float(self.cfg.get("voice.wake_threshold", 0.5))
+        if 0.2 <= wake < base + 0.1:
+            # "Hey Jarvis" registers weakly in your voice: meet it a little lower (never below 0.3)
+            self.memory.set("wake_threshold_learned", round(max(0.3, wake * 0.8), 2))
+        summary = {"phrases": len(phrases), "heard_exactly": heard_ok, "corrections": learned,
+                   "voice_id": bool(vid and len(prints) >= 3), "wake_score": round(wake, 2)}
+        bus.emit("voice_training", phase="done", **summary)
+        parts = [f"Thank you, {t}. I heard {heard_ok} of {len(phrases)} exactly"]
+        if learned:
+            parts.append(f"and I've learned {len(learned)} thing{'s' if len(learned) != 1 else ''} I was mishearing")
+        line = " ".join(parts) + "."
+        if summary["voice_id"]:
+            line += " I know your voice now: I'll answer only you, and you can talk over me to interrupt."
+        if wake and wake < 0.3:
+            line += " “Hey Jarvis” is faint in your voice: holding the right Option key is a sure way in."
+        return line
 
     def forget_voice(self) -> str:
         if self.voice_id is None:
@@ -943,15 +1021,25 @@ class Jarvis:
         he'd stop himself mid-sentence and listen to his own echo. Speech must be clearly yours, loud
         and sustained; "mm-hm", "yeah", a cough don't stop him. Replies going to the phone aren't
         interrupted from the Mac's microphone."""
+        import collections
+
         from jarvis.voice.audio import FRAME, SAMPLE_RATE, frame_rms
 
         self._interrupt.clear()
         barge = bool(self.cfg.get("voice.barge_in", True)) and self.wake is not None and self.wake.available
         vid = self.voice_id
-        talk = (bool(self.cfg.get("voice.barge_in_by_voice", True)) and self.echo_cancelled
-                and self.vad is not None and vid is not None and vid.active)
-        need = float(self.cfg.get("voice.barge_in_seconds", 0.9))
+        knows_you = vid is not None and vid.active
+        # Without echo cancellation his own voice is in the mic too: you're told apart by being clearly louder
+        # than his voice usually is there (and, once Voice ID knows you, by being you).
+        talk = bool(self.cfg.get("voice.barge_in_by_voice", True)) and self.vad is not None
+        need = float(self.cfg.get("voice.barge_in_seconds", 0.8))
+        if not self.echo_cancelled and not knows_you:
+            need *= 1.4
         floor = max(0.02, your_level * 0.6) if your_level else 0.03
+        # how much louder than his voice in the mic yours must be: less with echo cancellation (only a trace of
+        # him gets through), less again once Voice ID can confirm it's you
+        louder = (1.8 if knows_you else 2.5) if self.echo_cancelled else (2.0 if knows_you else 3.0)
+        echo: collections.deque = collections.deque(maxlen=24)   # his voice in the mic, lately
         frame_s = FRAME / SAMPLE_RATE
         run: list = []                      # your speech so far while he talks (with short gaps)
         spoken, gap = 0.0, 0.0
@@ -995,15 +1083,18 @@ class Jarvis:
                         crun, cspoken, cgap = [], 0.0, 0.0
                 continue
             if talk and self.speaker.speaking and getattr(self.speaker, "route", None) is None:
-                if self.vad.is_speech(frame) and frame_rms(frame) >= floor:
+                rms = frame_rms(frame)
+                if talking_over(rms, self.vad.is_speech(frame), list(echo), floor, louder, self.echo_cancelled):
                     run.append(frame)
                     spoken, gap = spoken + frame_s, 0.0
-                elif run:
-                    run.append(frame)
-                    gap += frame_s
-                    if gap > 0.3:               # a backchannel ("mm-hm") and silence: not an interruption
-                        run, spoken, gap = [], 0.0, 0.0
-                if spoken >= need and await self._interrupting_is_you(run):
+                else:
+                    echo.append(rms)            # his own voice, as the mic hears it
+                    if run:
+                        run.append(frame)
+                        gap += frame_s
+                        if gap > 0.3:           # a backchannel ("mm-hm") and silence: not an interruption
+                            run, spoken, gap = [], 0.0, 0.0
+                if spoken >= need and (await self._interrupting_is_you(run) if knows_you else True):
                     self._note_cut_off()
                     self._wake_preroll, self._preroll_live = list(run), True   # your words so far
                     self.interrupt()
@@ -1031,6 +1122,8 @@ class Jarvis:
     # While he is listening for an answer of his own (a yes or no, the phrases for Voice ID) what you say
     # is that answer, not you carrying on with your request.
     _asking = 0
+    _training = False           # learning your voice: the wake listener stands aside
+    _train_wake = 0.0
 
     async def _clearly_not_you(self, frames: list) -> bool:
         """True only when Voice ID is set up and sure this voice isn't yours (a guest, the TV)."""
@@ -1081,8 +1174,10 @@ class Jarvis:
     async def handle_text(self, text: str, source: str = "text", images: list | None = None) -> str:
         if source == "voice":
             from jarvis.voice.names import fix_commands
+            from jarvis.voice.training import apply as apply_fixes
 
             text = fix_commands(text)                # "clothes the window" → "close the window"
+            text = apply_fixes(text, self.memory.get("hearing_fixes", {}) or {})   # learned from your voice
         bus.emit("transcript", text=text, source=source)
         if not images and source in ("voice", "hud", "phone", "text") and self.cfg.get("brain.quick_answers", True):
             quick = await self._quick_answer(text)
@@ -1476,6 +1571,11 @@ class Jarvis:
                 from jarvis.core import health
 
                 data["needs_attention"] = health.summary(self.health_results)   # one line, only when needed
+            if kind == "login" and not self.memory.get("voice_trained") and not self.memory.get("offered_voice_training"):
+                self.memory.set("offered_voice_training", time.time())     # once: after that it's in Settings
+                data["offer_once"] = ("end with one line offering to learn their voice: they say “learn my voice” and "
+                                      "read eight short phrases, about a minute, so you hear them better and they "
+                                      "can interrupt you just by talking")
             bus.emit("briefing", data=data)
             # Fresh every time: a different angle, what changed, and his own recent lines to avoid
             from jarvis.core import greeting_style as gs

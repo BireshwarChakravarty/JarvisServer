@@ -820,9 +820,11 @@ async def air_mouse(ctx, on: bool):
     return orch.set_air_mouse(bool(on))
 
 
-@tool("Voice ID (like Siri's voice setup): 'learn' asks the user to say five phrases and learns their voice, so "
-      "JARVIS then answers only them (not guests or the TV); 'forget' deletes it; 'status' says whether it's set "
-      "up. Use when they say 'learn my voice', 'only listen to me', 'forget my voice'.",
+@tool("Learn the user's voice: 'learn' has them read eight short phrases (about a minute) and learns three things: "
+      "their voice (so JARVIS answers only them and they can interrupt him by talking), the names and commands "
+      "speech recognition mishears for them (corrected from then on), and how loudly they speak. 'forget' deletes "
+      "it; 'status' says whether it's set up. Use for 'learn my voice', 'you keep mishearing me', 'only listen to "
+      "me', 'forget my voice'.",
       {"action": _p("learn, forget or status", enum=["learn", "forget", "status"])}, ["action"], category="self")
 async def voice_id(ctx, action: str):
     orch = ctx.orchestrator
@@ -835,8 +837,10 @@ async def voice_id(ctx, action: str):
     v = orch.voice_id
     if not v.model.available:
         return "Voice ID's model is still downloading."
-    return ("I know your voice and answer only you." if v.profile.ready else
-            "I haven't learned your voice yet. Say “learn my voice” to set it up.")
+    fixes = ctx.memory.get("hearing_fixes", {}) or {}
+    return (("I know your voice and answer only you." if v.profile.ready else
+             "I haven't learned your voice yet. Say “learn my voice” to set it up.")
+            + (f" I've learned {len(fixes)} correction{'s' if len(fixes) != 1 else ''} for how you say names." if fixes else ""))
 
 
 @tool("Change JARVIS's look. Four themes restyle everything at once (the HUD, the core, the mini panel, Settings "

@@ -378,6 +378,36 @@
       : "All set. Full Disk Access is only needed to read WhatsApp. These stay granted across updates.";
     if (mic && mic.status === "granted") caption("Thank you. I can hear you now.");
   };
+  /* Learn my voice: JARVIS runs it; the page shows each phrase and what he heard */
+  function trainEvent(e) {
+    const ph = $("train-phrase"), list = $("train-list");
+    if (e.phase === "start") { list.innerHTML = ""; ph.hidden = false; busy($("train-go"), true); }
+    if (e.phase === "prompt" || e.phase === "listening") {
+      ph.hidden = false; ph.textContent = e.phrase; ph.classList.toggle("listening", e.phase === "listening");
+      $("train-d").textContent = `Phrase ${e.step} of ${e.total}: ${e.phase === "listening" ? "say it now." : "after the tone."}`;
+    }
+    if (e.phase === "heard") {
+      const li = document.createElement("li");
+      const fixed = e.learned && Object.keys(e.learned).length;
+      li.className = e.exact ? "ok" : (fixed ? "fix" : "");
+      const t = document.createElement("span");
+      t.innerHTML = "<b></b> ";
+      t.querySelector("b").textContent = `“${e.heard}”`;
+      if (fixed) t.append(`learned: ${Object.entries(e.learned).map(([a, b]) => `“${a}” means “${b}”`).join(", ")}`);
+      li.appendChild(document.createElement("i")); li.appendChild(t); list.appendChild(li);
+    }
+    if (e.phase === "done") {
+      ph.hidden = true; busy($("train-go"), false); $("train-go").textContent = "Again";
+      const n = Object.keys(e.corrections || {}).length;
+      $("train-d").textContent = `Done: I heard ${e.heard_exactly} of ${e.phrases} exactly` + (n ? `, and learned ${n} correction${n > 1 ? "s" : ""}.` : ".")
+        + (e.voice_id ? " I know your voice: you can talk over me to interrupt." : "");
+    }
+  }
+  $("train-go").onclick = async () => {
+    try { await api("/api/setup/voice-training", {}); }
+    catch (e) { $("train-d").textContent = e.message || "Start JARVIS first, then try again."; }
+  };
+
   let warnedMic = false;
   $("senses-next").onclick = () => {
     const mic = (S.permissions || []).find((x) => x.key === "microphone");
@@ -598,6 +628,7 @@
       if (e.type === "theme" && e.theme && window.JarvisTheme) { JarvisTheme.apply(e.theme); markTheme(e.theme); }
       if (e.type === "enroll" && e.target) $("enroll-ring").style.strokeDashoffset = String(289 - (289 * e.count) / e.target);
       if (e.type === "faces" && step === "face") drawFaces(e);
+      if (e.type === "voice_training") trainEvent(e);
     };
     ws.onclose = () => setTimeout(connect, 1500);
   }
@@ -621,6 +652,7 @@
     $("opt-sentry").checked = !!S.options.sentry_mode;
     $("opt-hand").checked = !!S.options.hand_control;
     $("hand-row").hidden = !settings;   // only meaningful while JARVIS is running
+    $("train").hidden = !settings;
     if (S.theme && window.JarvisTheme) JarvisTheme.apply(S.theme);
     markTheme(S.theme || (window.JarvisTheme ? JarvisTheme.get() : "arc"));
     markClock(S.clock || "24");

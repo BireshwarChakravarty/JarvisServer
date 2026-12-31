@@ -451,6 +451,18 @@ def make_router(sup) -> APIRouter:
         _write_user_config(sup.cfg, {"voice": {"tts": {"backend": "auto", "voice": vid}}})
         return {"ok": True, "current": _current_voice(sup.cfg)}
 
+    @r.post("/api/setup/voice-training")
+    async def voice_training():
+        """Learn my voice: JARVIS runs it (he has the microphone, speech recognition and Voice ID); the page
+        follows along through the voice_training events."""
+        j = sup.jarvis
+        if j is None or not hasattr(j, "train_voice"):
+            return JSONResponse({"ok": False, "error": "JARVIS isn't running yet."}, status_code=400)
+        if getattr(j, "_training", False):
+            return {"ok": True, "already": True}
+        spawn(j.train_voice())
+        return {"ok": True}
+
     @r.post("/api/setup/hand-control")
     async def hand_control(body: dict = Body(...)):
         """Live switch (nothing saved: hand control always starts off). The air mouse inside it needs

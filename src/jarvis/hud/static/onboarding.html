@@ -178,6 +178,12 @@
         <label class="tg"><input type="checkbox" id="opt-sentry"><span class="sw"></span><div><b>Sentry mode</b><span>Photograph unknown faces at your Mac while you're away.</span></div></label>
         <label class="tg settings-only" id="hand-row" hidden><input type="checkbox" id="opt-hand"><span class="sw"></span><div><b>Hand control</b><span id="hand-d">Every gesture and the air mouse, only while this is on. Ask me any time: “hand control on”.</span></div></label>
       </div>
+      <div class="train glass settings-only" id="train" hidden>
+        <div class="train-head"><div><b>Learn my voice</b><span id="train-d">A minute of reading eight short phrases aloud. I learn to tell your voice from others (and from mine, so you can talk over me), and I learn the names I mishear when you say them.</span></div>
+          <button class="btn gold" id="train-go" type="button">Start</button></div>
+        <p class="train-phrase" id="train-phrase" hidden></p>
+        <ol class="train-list" id="train-list"></ol>
+      </div>
       <p class="err" id="ready-err"></p>
       <p class="hint build-tag" id="build-tag"></p>
       <div class="actions"><button class="btn ghost" data-back>Back</button><button class="btn gold big" id="launch">Launch JARVIS</button></div>
