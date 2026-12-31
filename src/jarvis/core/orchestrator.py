@@ -864,12 +864,12 @@ class Jarvis:
         """When have you finished? Generous by default: being cut off mid-sentence is far worse than
         waiting half a second longer. Smart Turn ends early only when it's sure you're done."""
         c = self.cfg.get
-        return {"end_silence": float(c("voice.end_silence", 1.0)),
+        return {"end_silence": float(c("voice.end_silence", 1.2)),
                 "max_seconds": float(c("voice.max_utterance_seconds", 60)),
                 "turn": self.turn,
-                "turn_quick": float(c("voice.turn_quick", 0.35)),
-                "turn_threshold": float(c("voice.turn_threshold", 0.8)),
-                "turn_patience": float(c("voice.turn_patience", 2.5))}
+                "turn_quick": float(c("voice.turn_quick", 0.55)),
+                "turn_threshold": float(c("voice.turn_threshold", 0.88)),
+                "turn_patience": float(c("voice.turn_patience", 3.0))}
 
     @property
     def echo_cancelled(self) -> bool:
@@ -1063,6 +1063,10 @@ class Jarvis:
 
     # ═════════════════════════════ turns ═════════════════════════════════
     async def handle_text(self, text: str, source: str = "text", images: list | None = None) -> str:
+        if source == "voice":
+            from jarvis.voice.names import fix_commands
+
+            text = fix_commands(text)                # "clothes the window" → "close the window"
         bus.emit("transcript", text=text, source=source)
         if not images and source in ("voice", "hud", "phone", "text") and self.cfg.get("brain.quick_answers", True):
             quick = await self._quick_answer(text)
@@ -1253,6 +1257,23 @@ class Jarvis:
 
     async def _live_context(self) -> dict:
         ctx: dict[str, Any] = {}
+        try:
+            from jarvis.voice import names
+
+            if time.time() - names._cache["at"] > 600 and not getattr(self, "_names_reading", False):
+                self._names_reading = True             # refreshed in the background; never holds up a reply
+
+                def read_names():
+                    try:
+                        names.known_names(max_age=0)
+                    finally:
+                        self._names_reading = False
+                asyncio.get_running_loop().run_in_executor(None, read_names)
+            if names._cache["names"]:
+                ctx["names on this Mac (speech recognition may mishear these: read the request with them in mind, "
+                    "e.g. 'am I we' for MIB)"] = names.context_line(names._cache["names"])
+        except Exception:
+            pass
         hour = dt.datetime.now().hour
         late = hour >= int(self.cfg.get("voice.night_from", 23)) or hour < int(self.cfg.get("voice.night_until", 6))
         if self.speaker is not None:
