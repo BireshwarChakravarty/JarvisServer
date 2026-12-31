@@ -51,6 +51,17 @@ def _strip_wake(words: list[str]) -> list[str]:
     return words
 
 
+# British and American spellings are the same word, not a mishearing
+_SPELLING = {"minimise": "minimize", "minimised": "minimized", "maximise": "maximize", "centre": "center",
+             "colour": "color", "favourite": "favorite", "organise": "organize", "customise": "customize",
+             "grey": "gray", "programme": "program", "licence": "license", "behaviour": "behavior", "ok": "okay"}
+
+
+def _same(a: str, b: str) -> bool:
+    norm = lambda t: " ".join(_SPELLING.get(w, w) for w in t.replace("-", " ").split())
+    return norm(a) == norm(b)
+
+
 def corrections(expected: str, heard: str) -> dict[str, str]:
     """{misheard phrase: what you said} for the names and commands recognition got wrong in one reading.
     Only short, specific differences (a few words, never a whole sentence: that's a bad reading, not a
@@ -75,8 +86,8 @@ def corrections(expected: str, heard: str) -> dict[str, str]:
             continue
         if all(w.lower() in _COMMON for w in want):
             continue
-        if " ".join(w.lower() for w in want).replace("-", " ") == " ".join(got).replace("-", " "):
-            continue                                 # only punctuation differs ("full-screen")
+        if _same(" ".join(w.lower() for w in want), " ".join(got)):
+            continue                                 # only punctuation or spelling differs (full-screen, minimize)
         before = ops[n - 1] if n > 0 else None
         after = ops[n + 1] if n + 1 < len(ops) else None
         k = 2 if len(got) == 1 else 1                # a lone misheard word needs more around it to be sure

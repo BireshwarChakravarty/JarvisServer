@@ -71,6 +71,9 @@ def target(app: str = "", cfg=None, memory=None) -> tuple[int, str]:
         pool.append({"name": str(a.localizedName() or name), "display": "", "bundle": str(a.bundleIdentifier() or ""),
                      "path": str(a.bundleURL().path() if a.bundleURL() else ""), "pid": pid})
     hit, maybe = apps.match(app, pool, apps.aliases(cfg, memory), apps.window_titles())
+    if hit is None:                         # anything running at all, by the window server's names
+        every = [{"name": n, "display": "", "bundle": "", "path": "", "pid": p} for p, n in running_apps()]
+        hit, _ = apps.match(app, every, apps.aliases(cfg, memory))
     if hit is None:
         err = LookupError(f"{app} isn't open" + (f" (open now: {', '.join(maybe[:4])})" if maybe else "") + ".")
         err.expected = True

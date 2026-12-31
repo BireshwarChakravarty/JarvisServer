@@ -30,3 +30,9 @@ def test_nothing_is_learned_from_a_good_reading_or_a_different_sentence():
     assert training.corrections("Hey Jarvis, scroll down a bit.", "Hey Jarvis, scroll down a bit.") == {}
     assert training.corrections("Hey Jarvis, make it full screen.", "hey jarvis make it full-screen") == {}
     assert training.corrections("Hey Jarvis, close the window.", "what's the weather like in Paris tomorrow") == {}
+
+
+def test_spelling_differences_are_not_mishearings():
+    assert training.corrections("Hey Jarvis, minimise it to the Dock.", "hey jarvis minimize it to the dock") == {}
+    assert training.corrections("Hey Jarvis, what's new in Internal - MIB on WhatsApp?",
+                                "hey jarvis what's new in internal mab on whatsapp") == {"in internal mab": "in Internal MIB"}
