@@ -429,6 +429,18 @@ def running_apps() -> list[tuple[int, str]]:
     return out
 
 
+def window_owners() -> set[int]:
+    """Apps with an ordinary window on screen, straight from the window server (always current)."""
+    try:
+        import Quartz
+
+        return {int(w.get("kCGWindowOwnerPID", 0)) for w in
+                Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID) or []
+                if w.get("kCGWindowLayer", 1) == 0}
+    except Exception:
+        return set()
+
+
 def own_windows() -> list[tuple[float, float, float, float]]:
     """JARVIS's own windows on screen (the HUD, the pill, captions): their words aren't targets."""
     import os

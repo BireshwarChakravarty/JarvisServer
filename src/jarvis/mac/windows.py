@@ -55,14 +55,18 @@ def target(app: str = "", cfg=None, memory=None) -> tuple[int, str]:
     from AppKit import NSRunningApplication
 
     from jarvis.mac import apps
-    from jarvis.mac.screen_elements import frontmost, running_apps
+    from jarvis.mac.screen_elements import frontmost, running_apps, window_owners
 
     if not (app or "").strip():
         return frontmost()
-    pool = []
+    pool, owners = [], window_owners()
     for pid, name in running_apps():
         a = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
-        if a is None or a.activationPolicy() != 0:          # regular apps only (not agents and helpers)
+        if a is None:                       # just opened: AppKit hasn't caught up, the window server has
+            if pid in owners:
+                pool.append({"name": name, "display": "", "bundle": "", "path": "", "pid": pid})
+            continue
+        if a.activationPolicy() != 0:       # regular apps only (not agents and helpers)
             continue
         pool.append({"name": str(a.localizedName() or name), "display": "", "bundle": str(a.bundleIdentifier() or ""),
                      "path": str(a.bundleURL().path() if a.bundleURL() else ""), "pid": pid})
