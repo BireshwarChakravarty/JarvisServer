@@ -406,6 +406,25 @@ def run() -> int:
             raise RuntimeError(f"'AutoSum' placed at ({x:.0f}, {y:.0f}), expected near (520, 200)")
         return f"read {sorted(texts)} · 'AutoSum' at ({x:.0f}, {y:.0f})"
 
+    @check("pill: shown without activating JARVIS, and clicks on it can be kept from activating him", required=False)
+    def _():
+        import AppKit
+
+        w = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+            AppKit.NSMakeRect(0, 0, 200, 40), AppKit.NSWindowStyleMaskBorderless, AppKit.NSBackingStoreBuffered, False)
+        was_active = bool(AppKit.NSApp.isActive()) if AppKit.NSApp else False
+        w.orderFrontRegardless()
+        now_active = bool(AppKit.NSApp.isActive()) if AppKit.NSApp else False
+        w.orderOut_(None)
+        if now_active and not was_active:
+            raise RuntimeError("ordering a window front activated the app")
+        prevents = bool(w.respondsToSelector_("_setPreventsActivation:"))
+        if prevents:
+            w._setPreventsActivation_(True)
+        return ("ordered front without activating the app · "
+                + ("clicks can be kept from activating it" if prevents else "this macOS has no switch to keep clicks from "
+                   "activating it (voice answers still don't)"))
+
     @check("lock: the permission-free lock call is available (not called)")
     def _():
         import ctypes

@@ -96,6 +96,10 @@ class MiniPanel:
                 w.setCanHide_(False)            # still visible after ⌘H hides JARVIS
                 w.setHasShadow_(False)
                 w.setExcludedFromWindowsMenu_(True)
+                # a click on the capsule (Yes / No) mustn't activate JARVIS either: activating him would pull
+                # you back to his window, even to its own full-screen Space
+                if w.respondsToSelector_("_setPreventsActivation:"):
+                    w._setPreventsActivation_(True)
             except Exception as exc:
                 log.info("mini panel: native setup skipped: %s", exc)
 
@@ -168,9 +172,10 @@ class MiniPanel:
             return
         self.visible = True
         try:
-            self.window.show()
+            # never pywebview's show(): it activates the whole app, and macOS then switches to JARVIS's window,
+            # even when that's full screen in a Space of its own. Ordered front natively, nothing activates.
             self._native_setup()
-            _main(lambda: self.window.native.orderFrontRegardless())   # without activating JARVIS
+            _main(lambda: self.window.native.orderFrontRegardless())
         except Exception as exc:
             log.debug("mini show: %s", exc)
 
@@ -179,7 +184,7 @@ class MiniPanel:
             return
         self.visible = False
         try:
-            self.window.hide()
+            _main(lambda: self.window.native.orderOut_(None))
         except Exception as exc:
             log.debug("mini hide: %s", exc)
 
