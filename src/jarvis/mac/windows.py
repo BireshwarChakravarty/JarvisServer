@@ -236,8 +236,8 @@ def scroll(app: str = "", direction: str = "down", amount: int = 5, cfg=None, me
         # the window didn't take the scroll (some don't from a synthetic wheel): move its scroll bar instead
         bar = _attr(area, "AXVerticalScrollBar")
         step = min(0.5, 0.02 * n)
-        target = max(0.0, min(1.0, before / 100 + (step if direction == "down" else -step)))
-        if bar is not None and _set(bar, "AXValue", target):
+        goal = max(0.0, min(1.0, before / 100 + (step if direction == "down" else -step)))
+        if bar is not None and _set(bar, "AXValue", goal):
             time.sleep(0.1)
             after = _position(area)
     out = {"did": f"scrolled {name} {direction}", "ok": True, **state(pid, name)}
