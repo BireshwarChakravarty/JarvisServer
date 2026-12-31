@@ -195,6 +195,9 @@ def _say_email(m: re.Match) -> str:
 def speech_form(text: str) -> str:
     """Rewrite written text the way a person would say it aloud (British conventions)."""
     text = _EMOJI.sub("", text)
+    # the voice reads "Mm" as a word ("mem"); "Hmm" it hums, as a person would. Not millimetres ("5 mm").
+    text = re.sub(r"(?<!\d)(?<!\d\s)\b[Mm]m-?hm+\b", "Mhm", text)
+    text = re.sub(r"(?<!\d)(?<!\d\s)\b(?:[Mm]m+|[Hh]m)\b(?![-/])", lambda m: "Hmm" if m.group(0)[0].isupper() else "hmm", text)
     text = re.sub(r"\n\s*(?:[-•▪︎]|\d+[.)])\s+", ", ", text)        # list items: said as a list, with pauses
     text = re.sub(r":\s*,\s*", ": ", text)
     text = _LEFTOVER.sub(" ", text)                      # stray markdown: asterisks, hashes, list markers

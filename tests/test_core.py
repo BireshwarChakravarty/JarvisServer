@@ -129,3 +129,13 @@ def test_codes_emails_file_names_and_lists_are_said_properly():
     assert speech_form("**Done.** Three things:\n- one\n- two") == "Done. Three things: one, two"
     assert speech_form("CPU at 12%") == "CPU at 12%"                       # numbers with units left alone
     assert speech_form("15 unread messages") == "15 unread messages"
+
+
+def test_mm_is_hummed_not_read_as_a_word():
+    from jarvis.voice.text import speech_form
+
+    assert speech_form("Mm, give me a moment.") == "Hmm, give me a moment."
+    assert speech_form("Mm?") == "Hmm?"
+    assert speech_form("Mm-hm.") == "Mhm."
+    assert speech_form("Use 5 mm screws.") == "Use 5 mm screws."              # millimetres left alone
+    assert speech_form("A 35mm lens") == "A 35mm lens"

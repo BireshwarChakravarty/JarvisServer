@@ -985,7 +985,7 @@ class Jarvis:
             log.info("ignored my own voice in the mic: %r → %r", text[:80], cleaned[:80])
         return cleaned
 
-    ACKS = ["Yes, {t}?", "{T}?", "Mm?", "Yes?", "I'm listening.", "Go ahead, {t}."]
+    ACKS = ["Yes, {t}?", "{T}?", "Hmm?", "Yes?", "I'm listening.", "Go ahead, {t}."]
 
     def ack_phrases(self) -> list[str]:
         t = self.cfg.get("owner.title", "sir")
@@ -1280,8 +1280,8 @@ class Jarvis:
     # A person answers within a second or so, even if only to say they're on it. When the model is
     # slow to its first word (a tool call, a web search) JARVIS says so instead of leaving silence,
     # in words that fit what you asked, and never the same line twice in a row.
-    FILLERS = ["Hm, one moment.", "Let me see.", "Right, let me check.", "Bear with me.", "Just a second.",
-               "On it.", "Mm, give me a moment."]
+    FILLERS = ["Hmm, one moment.", "Let me see.", "Right, let me check.", "Bear with me.", "Just a second.",
+               "On it.", "Hmm, give me a moment."]
     STILL = ["Still working on it, {t}.", "Nearly there.", "This is taking a little longer than I'd like, {t}.",
              "Almost there, {t}."]
     TOPICAL = [
