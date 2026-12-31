@@ -22,11 +22,34 @@ def _p(desc: str, base: dict | None = None, **extra) -> dict:
     return {**(base or S), "description": desc, **extra}
 
 
-def _parse_when(value: str) -> dt.datetime:
-    value = value.strip().replace("Z", "+00:00")
-    when = dt.datetime.fromisoformat(value)
-    if when.tzinfo is None:
-        when = when.astimezone()  # interpret as local time
+def _parse_when(value: str, now: dt.datetime | None = None) -> dt.datetime:
+    """A time as the brain may write it: ISO 8601 ("2026-12-31T19:30"), or a clock time today ("19:30",
+    "7:30 pm", "7pm"; tomorrow if that's already past), optionally after "today" / "tomorrow"."""
+    import re as _re
+
+    text = (value or "").strip()
+    try:
+        when = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return when.astimezone() if when.tzinfo is None else when    # local time unless it says otherwise
+    except ValueError:
+        pass
+    now = now or dt.datetime.now().astimezone()
+    m = _re.fullmatch(r"(?:(today|tomorrow)\s+(?:at\s+)?)?(\d{1,2})(?:[:.](\d{2}))?(?::(\d{2}))?\s*([ap]\.?m\.?)?",
+                      text.lower())
+    if not m or (m.group(3) is None and m.group(5) is None):
+        err = ValueError(f"I couldn't read {value!r} as a time: use 19:30, 7:30 pm, or a full date and time.")
+        err.expected = True
+        raise err
+    day, h, mi, sec, ap = m.group(1), int(m.group(2)), int(m.group(3) or 0), int(m.group(4) or 0), m.group(5)
+    if ap:
+        h = h % 12 + (12 if ap.startswith("p") else 0)
+    if not (0 <= h <= 23 and 0 <= mi <= 59):
+        err = ValueError(f"{value!r} isn't a valid time of day.")
+        err.expected = True
+        raise err
+    when = now.replace(hour=h, minute=mi, second=sec, microsecond=0)
+    if day == "tomorrow" or (day is None and when <= now):
+        when += dt.timedelta(days=1)
     return when
 
 
@@ -411,7 +434,7 @@ def set_timer(ctx, seconds: int, label: str = ""):
 
 @tool("Set a spoken alarm/reminder at a specific time today or later (JARVIS says it out loud). "
       "For reminders that should sync to the phone use create_reminder.",
-      {"time": _p("ISO 8601 datetime, local time"), "message": _p("What to say")},
+      {"time": _p("When: a clock time (19:30) or an ISO 8601 date and time, local"), "message": _p("What to say")},
       ["time", "message"], category="time")
 def set_alarm(ctx, time: str, message: str):
     when = _parse_when(time)

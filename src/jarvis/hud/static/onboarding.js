@@ -311,7 +311,7 @@
       if (!p.required && ["full_disk"].includes(p.key)) {
         const o = document.createElement("em"); o.className = "opt"; o.textContent = "optional"; row.querySelector("b").appendChild(o);
       }
-      row.querySelector("span").textContent = p.why;
+      row.querySelector("span").textContent = p.detail ? `${p.why}. ${p.detail}.` : p.why;
       const btn = row.querySelector(".st");
       btn.textContent = LABEL[p.status] || "Allow";
       btn.onclick = () => requestPerm(p.key, btn);

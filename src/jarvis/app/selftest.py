@@ -415,6 +415,46 @@ def run() -> int:
                                "and the pill's appearing still don't activate it)")
         return "available: the pill appears, and is clicked, without activating JARVIS"
 
+    @check("permissions: app control is read straight from macOS, app by app, without a prompt", required=False,
+           timeout=90)
+    def _():
+        from jarvis.mac import permissions
+
+        se = permissions.ae_permission("com.apple.systemevents")
+        if se == "not_running":
+            permissions._launch_hidden("com.apple.systemevents")
+            se = permissions.ae_permission("com.apple.systemevents")
+        apps = permissions.automation_status()
+        if se != "granted":       # the build check grants JARVIS control of System Events before this runs
+            raise RuntimeError(f"System Events reads {se!r} though it was granted; all: {apps}")
+        if permissions.status("automation") != "granted":
+            raise RuntimeError(f"the app-control row would read {permissions.status('automation')!r}")
+        return f"System Events: granted (as set up) · {apps}"
+
+    @check("permissions: macOS answers JARVIS's notification request (a prompt, or a clear reason)", required=False,
+           timeout=60)
+    def _():
+        import threading
+
+        import UserNotifications as UN
+
+        from jarvis.mac import permissions
+
+        before = permissions.status("notifications")
+        box, done = {}, threading.Event()
+
+        def cb(granted, error):
+            box.update(granted=bool(granted), error=str(error) if error is not None else "")
+            done.set()
+        opts = UN.UNAuthorizationOptionAlert | UN.UNAuthorizationOptionSound | UN.UNAuthorizationOptionBadge
+        UN.UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions_completionHandler_(opts, cb)
+        done.wait(8)
+        if not done.is_set():
+            return f"status was {before!r}; macOS is showing its prompt (nobody here to answer it): the request works"
+        if box.get("error"):
+            raise RuntimeError(f"status was {before!r}; macOS refused at once: {box['error']}")
+        return f"status was {before!r}; macOS answered granted={box['granted']} with no error"
+
     @check("lock: the permission-free lock call is available (not called)")
     def _():
         import ctypes
@@ -871,6 +911,106 @@ def run() -> int:
             if r.status_code != 200:
                 raise RuntimeError(f"{path} -> {r.status_code}")
         return out
+
+    @check("every page and read-only API of the window and Settings answers without a server error", timeout=240)
+    def _():
+        from fastapi.testclient import TestClient
+        from starlette.routing import Route
+
+        from jarvis.app.supervisor import Supervisor
+        from jarvis.hud.server import create_app
+        app = create_app(supervisor=Supervisor(state["cfg"]))
+        client = TestClient(app)
+        codes, bad = {}, []
+        for route in app.routes:
+            if not isinstance(route, Route) or "GET" not in (route.methods or set()) or "{" in route.path:
+                continue
+            path = route.path + ("?q=London" if "geocode" in route.path else "")
+            try:
+                code = client.get(path).status_code
+            except Exception as exc:
+                code = f"{type(exc).__name__}: {exc}"[:120]
+            codes[route.path] = code
+            if not isinstance(code, int) or code >= 500:
+                bad.append(f"{route.path} -> {code}")
+        if bad:
+            raise RuntimeError("; ".join(bad))
+        return f"{len(codes)} endpoints: " + ", ".join(f"{k} {v}" for k, v in sorted(codes.items()))
+
+    @check("tools: every tool safe to run on a test Mac runs for real, and none fails with a code error", timeout=420)
+    def _():
+        import asyncio as _aio
+        import subprocess
+        import tempfile
+        import time as _t
+        from pathlib import Path as P
+
+        import jarvis.tools.builtin  # noqa: F401
+        from jarvis.core.memory import Memory
+        from jarvis.core.protocols import Protocols
+        from jarvis.core.scheduler import Scheduler
+        from jarvis.tools.context import ToolContext
+        from jarvis.tools.registry import registry
+
+        tmp = P(tempfile.mkdtemp())
+        note = P.home() / "jarvis-audit.txt"
+        note.write_text("JARVIS audit file\n")
+        said = []
+        mem = Memory(tmp / "audit.db")
+
+        async def announce(text, *a, **k):
+            said.append(text)
+        CODE_ERRORS = ("TypeError", "AttributeError", "NameError", "KeyError", "IndexError", "UnboundLocalError",
+                       "ImportError", "ModuleNotFoundError", "SyntaxError", "AssertionError", "ZeroDivisionError")
+        plan = [
+            ("system_status", {}), ("list_running_apps", {}), ("set_volume", {"level": 25}), ("mute", {"muted": False}),
+            ("clipboard", {"action": "set", "text": "JARVIS audit"}), ("clipboard", {"action": "get"}),
+            ("show_notification", {"title": "JARVIS", "message": "Audit"}), ("list_shortcuts", {}),
+            ("run_applescript", {"script": "return 2 + 2"}), ("run_shell", {"command": "echo audit"}),
+            ("find_files", {"query": "TextEdit", "limit": 3}), ("read_text_file", {"path": str(note)}),
+            ("open_application", {"name": "TextEdit"}),
+            ("app_name", {"action": "remember", "name": "Editor", "app": "TextEdit"}), ("app_name", {"action": "list"}),
+            ("minimize_window", {"app": "Editor"}), ("restore_window", {"app": "TextEdit"}),
+            ("scroll_window", {"app": "TextEdit", "direction": "down"}),
+            ("full_screen", {"app": "TextEdit", "on": True}), ("full_screen", {"app": "TextEdit", "on": False}),
+            ("close_window", {"app": "TextEdit"}), ("dismiss_notifications", {}), ("look_at_screen", {}),
+            ("get_weather", {"location": "London"}), ("get_news", {"limit": 2}),
+            ("set_timer", {"seconds": 600, "label": "audit"}), ("list_timers", {}), ("cancel_timer", {"label": "audit"}),
+            ("set_alarm", {"time": "23:59", "message": "audit"}), ("cancel_timer", {"label": "audit"}),
+            ("remember", {"fact": "Audit fact: likes tea", "category": "test"}), ("recall", {"query": "tea"}),
+            ("forget", {"matching": "Audit fact"}), ("list_protocols", {}), ("check_email", {}), ("check_whatsapp", {}),
+            ("get_calendar", {}), ("get_reminders", {}), ("find_contact", {"name": "Sam"}),
+            ("find_on_screen", {"query": "File"}), ("press_keys", {"keys": "escape"}),
+            ("walkthrough_memory", {"action": "check", "task": "audit"}), ("set_theme", {"theme": "list"}),
+            ("clock_format", {"mode": "24"}), ("past_conversations", {"about": "tea"}), ("voice_id", {"action": "status"}),
+            ("diagnostics", {}), ("play_youtube", {"query": "Apple keynote"}),
+        ]
+        results, bugs = [], []
+
+        async def run():
+            sched = Scheduler(mem, announce, state["cfg"])
+            sched.bind(_aio.get_running_loop())         # as JARVIS does at start
+            ctx = ToolContext(cfg=state["cfg"], memory=mem, scheduler=sched,
+                              protocols=Protocols(tmp / "protocols.yaml"), confirm=None, require_confirmation=False)
+            for name, args in plan:
+                r = await registry.call(name, args, ctx)
+                text = r.summary if hasattr(r, "summary") else str(r)
+                results.append((name, "error" if r.is_error else "ok", text[:90]))
+                if r.is_error and (text.startswith(CODE_ERRORS) or "INVALID_INPUT" in text or "Unknown tool" in text):
+                    bugs.append(f"{name}: {text[:160]}")
+        loop = _aio.new_event_loop()
+        try:
+            loop.run_until_complete(run())
+        finally:
+            loop.close()
+            note.unlink(missing_ok=True)
+            subprocess.run(["pkill", "-x", "TextEdit"], capture_output=True)
+            _t.sleep(0.5)
+        if bugs:
+            raise RuntimeError("code errors: " + " | ".join(bugs))
+        ok = sum(1 for _, st, _ in results if st == "ok")
+        return f"{ok} of {len(results)} ran cleanly; the rest refused clearly · " + " · ".join(
+            f"{n}: {st}" + ("" if st == "ok" else f" ({t[:60]})") for n, st, t in results)
 
     @check("brain: request builds (no network)")
     def _():

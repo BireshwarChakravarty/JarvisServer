@@ -139,3 +139,19 @@ def test_mm_is_hummed_not_read_as_a_word():
     assert speech_form("Mm-hm.") == "Mhm."
     assert speech_form("Use 5 mm screws.") == "Use 5 mm screws."              # millimetres left alone
     assert speech_form("A 35mm lens") == "A 35mm lens"
+
+
+def test_times_for_alarms_and_events_are_read_as_people_write_them():
+    import pytest
+
+    from jarvis.tools.builtin import _parse_when
+
+    now = dt.datetime(2026, 12, 31, 15, 0).astimezone()
+    assert _parse_when("23:59", now).strftime("%d %H:%M") == "31 23:59"
+    assert _parse_when("09:00", now).strftime("%d %H:%M") == "01 09:00"          # already past: tomorrow
+    assert _parse_when("7:30 pm", now).strftime("%H:%M") == "19:30"
+    assert _parse_when("7pm", now).strftime("%H:%M") == "19:00"
+    assert _parse_when("tomorrow 08:15", now).strftime("%d %H:%M") == "01 08:15"
+    assert _parse_when("2027-01-02T10:00", now).strftime("%Y-%m-%d %H:%M") == "2027-01-02 10:00"
+    with pytest.raises(ValueError):
+        _parse_when("sometime soon", now)

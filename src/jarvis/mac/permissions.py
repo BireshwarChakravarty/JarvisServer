@@ -165,26 +165,65 @@ def _running(bundle: str) -> bool:
         return False
 
 
-def _ask_to_control(bundle: str, name: str) -> str:
-    """Send one harmless Apple Event (its version) so macOS asks "Allow JARVIS to control …?" now."""
+def _fourcc(code: str) -> int:
+    return int.from_bytes(code.encode("ascii"), "big")
+
+
+def ae_permission(bundle: str, ask: bool = False) -> str:
+    """May JARVIS control this app with Apple Events? Asked of macOS directly, from JARVIS's own process
+    (AEDeterminePermissionToAutomateTarget): 'granted', 'denied', 'not_determined' or 'not_running'.
+    With ask=True macOS shows its "Allow JARVIS to control …?" prompt if it hasn't been answered (this
+    blocks until it is: never call it on the main thread)."""
+    import ctypes
+
+    cs = ctypes.CDLL("/System/Library/Frameworks/CoreServices.framework/CoreServices")
+
+    class AEDesc(ctypes.Structure):
+        _fields_ = [("descriptorType", ctypes.c_uint32), ("dataHandle", ctypes.c_void_p)]
+
+    cs.AECreateDesc.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_long, ctypes.POINTER(AEDesc)]
+    cs.AECreateDesc.restype = ctypes.c_int16
+    cs.AEDisposeDesc.argtypes = [ctypes.POINTER(AEDesc)]
+    cs.AEDeterminePermissionToAutomateTarget.argtypes = [ctypes.POINTER(AEDesc), ctypes.c_uint32, ctypes.c_uint32,
+                                                         ctypes.c_bool]
+    cs.AEDeterminePermissionToAutomateTarget.restype = ctypes.c_int32
+    data = bundle.encode("utf-8")
+    desc = AEDesc()
+    if cs.AECreateDesc(_fourcc("bund"), data, len(data), ctypes.byref(desc)) != 0:
+        return "unknown"
+    try:
+        r = cs.AEDeterminePermissionToAutomateTarget(ctypes.byref(desc), _fourcc("****"), _fourcc("****"), bool(ask))
+    finally:
+        cs.AEDisposeDesc(ctypes.byref(desc))
+    return {0: "granted", -1743: "denied", -1744: "not_determined", -600: "not_running"}.get(int(r), "unknown")
+
+
+def _launch_hidden(bundle: str) -> bool:
     import time
 
+    subprocess.run(["open", "-g", "-j", "-b", bundle], capture_output=True, timeout=20)   # hidden, behind
+    for _ in range(40):
+        if _running(bundle):
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def _ask_to_control(bundle: str, name: str) -> str:
+    """macOS's "Allow JARVIS to control …?" for one app (it must be running to be asked about: if it isn't,
+    it's opened hidden for the moment and closed again)."""
+    st = ae_permission(bundle, ask=False)
+    if st in ("granted", "denied"):
+        return st
     opened = False
-    if bundle not in ("com.apple.systemevents", "com.apple.shortcuts.events") and not _running(bundle):
-        subprocess.run(["open", "-g", "-j", "-b", bundle], capture_output=True, timeout=20)   # hidden, behind
-        opened = True
-        for _ in range(40):
-            if _running(bundle):
-                break
-            time.sleep(0.25)
-    proc = subprocess.run(["/usr/bin/osascript", "-e", f'tell application id "{bundle}" to return version'],
-                          capture_output=True, text=True, timeout=180)
-    if opened:
-        subprocess.run(["/usr/bin/osascript", "-e", f'tell application id "{bundle}" to quit'],
-                       capture_output=True, text=True, timeout=20)
-    if proc.returncode == 0:
-        return "granted"
-    return "denied" if ("-1743" in proc.stderr or "not allowed" in proc.stderr.lower()) else "unknown"
+    if st == "not_running":
+        opened = _launch_hidden(bundle)
+    try:
+        return ae_permission(bundle, ask=True)
+    finally:
+        if opened and bundle not in ("com.apple.systemevents", "com.apple.finder"):
+            subprocess.run(["/usr/bin/osascript", "-e", f'tell application id "{bundle}" to quit'],
+                           capture_output=True, text=True, timeout=20)
 
 
 def automation_targets() -> list[tuple[str, str]]:
@@ -192,29 +231,51 @@ def automation_targets() -> list[tuple[str, str]]:
             or _installed(b)]
 
 
-def _automation_probe(prompt: bool) -> str:
-    """Apple Events permission for the apps JARVIS controls. Asking (prompt=True) goes through all of them
-    at once; the result is System Events' (the hub for most automation), plus which others were refused."""
-    if not prompt and "status" in _automation_cache:
-        return _automation_cache["status"]
-    if not prompt:
-        return "unknown"
-    results = {}
+def automation_status(prompt: bool = False) -> dict[str, str]:
+    """{app: status} for every app JARVIS drives that's on this Mac. Read without prompting; prompt=True
+    asks macOS about each one not yet answered, one after another."""
+    out = {}
     for bundle, name in automation_targets():
         try:
-            results[name] = _ask_to_control(bundle, name)
+            if prompt:
+                out[name] = _ask_to_control(bundle, name)
+            else:
+                st = ae_permission(bundle)
+                if st == "not_running" and bundle == "com.apple.systemevents":
+                    _launch_hidden(bundle)                  # a background helper: cheap to start, needed to ask
+                    st = ae_permission(bundle)
+                out[name] = st
         except Exception as exc:
             log.debug("automation %s: %s", name, exc)
-            results[name] = "unknown"
-    _automation_cache["apps"] = results
-    status = results.get("System Events", "unknown")
-    _automation_cache["status"] = status
-    return status
+            out[name] = "unknown"
+    _automation_cache["apps"] = out
+    return out
+
+
+def _automation_probe(prompt: bool) -> str:
+    """App control as one status: System Events' (the hub for most automation). Asking (prompt=True) goes
+    through every app JARVIS drives at once."""
+    apps = automation_status(prompt)
+    st = apps.get("System Events", "unknown")
+    return "not_determined" if st in ("not_running", "unknown") and not prompt else st
 
 
 def automation_refused() -> list[str]:
     """Apps JARVIS was refused control of when setup asked (System Settings › Privacy › Automation fixes it)."""
     return [n for n, st in (_automation_cache.get("apps") or {}).items() if st == "denied"]
+
+
+def automation_summary() -> str:
+    """'Music, Messages and Notes allowed; Mail refused' (for Settings)."""
+    apps = _automation_cache.get("apps") or {}
+    ok = [n for n, st in apps.items() if st == "granted"]
+    no = [n for n, st in apps.items() if st == "denied"]
+    parts = []
+    if ok:
+        parts.append(", ".join(ok) + " allowed")
+    if no:
+        parts.append(", ".join(no) + " refused (System Settings › Privacy & Security › Automation)")
+    return "; ".join(parts)
 
 
 def _notifications() -> str:
@@ -321,7 +382,11 @@ def request(key: str) -> str:
 
 
 def all_status() -> list[dict]:
-    return [{**p, "status": status(p["key"])} for p in CATALOG]
+    out = [{**p, "status": status(p["key"])} for p in CATALOG]
+    for p in out:
+        if p["key"] == "automation" and automation_summary():
+            p["detail"] = automation_summary()
+    return out
 
 
 def request_all(keys: list[str] | None = None, progress=None) -> list[dict]:
