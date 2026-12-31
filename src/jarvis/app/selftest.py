@@ -791,10 +791,19 @@ def run() -> int:
 
         doc = P(tempfile.mkdtemp()) / "jarvis-windows.txt"
         doc.write_text("\n".join(f"Line {i}: the quick brown fox jumps over the lazy dog." for i in range(400)))
+        # a clean start: the check before force-quits TextEdit, which can come back restoring its last session
+        subprocess.run(["pkill", "-x", "TextEdit"], capture_output=True)
+        for _ in range(20):
+            if subprocess.run(["pgrep", "-x", "TextEdit"], capture_output=True).returncode != 0:
+                break
+            _t.sleep(0.25)
+        import shutil as _sh
+        _sh.rmtree(P.home() / "Library/Containers/com.apple.TextEdit/Data/Library/Saved Application State",
+                   ignore_errors=True)
         subprocess.run(["open", "-a", "TextEdit", str(doc)], capture_output=True, timeout=20)
         steps = []
         try:
-            for _ in range(40):                 # the window server knows at once; AppKit's lists can lag here
+            for _ in range(80):                 # the window server knows at once; AppKit's lists can lag here
                 try:
                     pid, _name = windows.target("TextEdit")
                     if windows.state(pid, "TextEdit")["windows"]:
