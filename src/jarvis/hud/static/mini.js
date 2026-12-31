@@ -5,7 +5,7 @@
   const $ = (id) => document.getElementById(id);
   const reactor = new Reactor($("core-gl"), $("core-ui"), { compact: true });
   const LABEL = { idle: "Ready", listening: "Listening", transcribing: "Hearing you", thinking: "Thinking",
-    working: "On it", speaking: "Speaking", error: "Something went wrong", muted: "Muted", booting: "Starting" };
+    working: "On it", speaking: "Speaking", error: "Error", muted: "Muted", booting: "Starting" };
   let state = "idle", agenda = [], queue = [], timer = null, quietTimer = null;
 
   const ACTIVE = ["listening", "transcribing", "thinking", "working", "speaking", "error"];
