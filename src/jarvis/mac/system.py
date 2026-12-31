@@ -83,10 +83,10 @@ def _may_control(script: str) -> None:
         bundle = value if kind == "id" else _bundle_for(value)
         if not bundle or bundle in _ALLOWED or bundle == "com.jarvisassistant.jarvis":
             continue
-        st = permissions.ae_permission(bundle)
+        st = permissions.control_status(bundle)
         if st == "not_running":
             permissions._launch_hidden(bundle)           # it would be started by the script anyway
-            st = permissions.ae_permission(bundle)
+            st = permissions.control_status(bundle)
         if st == "not_determined":
             st = permissions.ae_ask(bundle)
         if st == "granted":

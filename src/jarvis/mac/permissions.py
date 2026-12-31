@@ -211,6 +211,40 @@ def ae_ask(bundle: str, seconds: float = 90.0) -> str:
     return box.get("st", "pending")
 
 
+ME = "com.jarvisassistant.jarvis"
+
+
+def tcc_apple_events() -> dict[str, str]:
+    """{app bundle: 'granted' | 'denied'} for the apps JARVIS was allowed or refused, read from macOS's own
+    privacy records (needs Full Disk Access; empty without it). The ground truth for app control."""
+    import sqlite3
+    from pathlib import Path
+
+    out: dict[str, str] = {}
+    for db in (Path("~/Library/Application Support/com.apple.TCC/TCC.db").expanduser(),
+               Path("/Library/Application Support/com.apple.TCC/TCC.db")):
+        try:
+            con = sqlite3.connect(f"file:{db}?mode=ro&immutable=1", uri=True, timeout=2)
+            try:
+                rows = con.execute("SELECT indirect_object_identifier, auth_value FROM access WHERE "
+                                   "service = 'kTCCServiceAppleEvents' AND client = ?", (ME,)).fetchall()
+            finally:
+                con.close()
+        except Exception:
+            continue
+        for target, value in rows:
+            if target and target not in out:
+                out[target] = "granted" if int(value or 0) == 2 else "denied"
+    return out
+
+
+def control_status(bundle: str) -> str:
+    """App control for one app, as truly as can be told without a prompt: the privacy records first (when
+    readable), then macOS's own check."""
+    rec = tcc_apple_events().get(bundle)
+    return rec if rec else ae_permission(bundle)
+
+
 def _launch_hidden(bundle: str) -> bool:
     import time
 
@@ -225,7 +259,7 @@ def _launch_hidden(bundle: str) -> bool:
 def _ask_to_control(bundle: str, name: str) -> str:
     """macOS's "Allow JARVIS to control …?" for one app (it must be running to be asked about: if it isn't,
     it's opened hidden for the moment and closed again)."""
-    st = ae_permission(bundle, ask=False)
+    st = control_status(bundle)
     if st in ("granted", "denied"):
         return st
     opened = False
@@ -253,10 +287,10 @@ def automation_status(prompt: bool = False) -> dict[str, str]:
             if prompt:
                 out[name] = _ask_to_control(bundle, name)
             else:
-                st = ae_permission(bundle)
+                st = control_status(bundle)
                 if st == "not_running" and bundle == "com.apple.systemevents":
                     _launch_hidden(bundle)                  # a background helper: cheap to start, needed to ask
-                    st = ae_permission(bundle)
+                    st = control_status(bundle)
                 out[name] = st
         except Exception as exc:
             log.debug("automation %s: %s", name, exc)

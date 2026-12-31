@@ -422,10 +422,12 @@ def run() -> int:
 
         from jarvis.mac import permissions
 
-        se = permissions.ae_permission("com.apple.systemevents")
+        se = permissions.control_status("com.apple.systemevents")
         if se == "not_running":
             permissions._launch_hidden("com.apple.systemevents")
-            se = permissions.ae_permission("com.apple.systemevents")
+            se = permissions.control_status("com.apple.systemevents")
+        records = permissions.tcc_apple_events()
+        raw = permissions.ae_permission("com.apple.systemevents")
         try:
             really = subprocess.run(["/usr/bin/osascript", "-e", 'tell application "System Events" to return 1'],
                                     capture_output=True, text=True, timeout=8).returncode == 0
@@ -436,8 +438,9 @@ def run() -> int:
         asked = permissions.ae_ask("com.apple.systemevents", seconds=5)
         if asked not in ("granted", "denied", "pending"):
             raise RuntimeError(f"asking came back {asked!r}")
-        return (f"System Events: {se} (a real script {'worked' if really else 'was held at the prompt'}) · asking: "
-                f"{asked} after at most 5 s · all apps: {permissions.automation_status()}")
+        return (f"System Events: {se} (a real script {'worked' if really else 'was held at the prompt'}; privacy "
+                f"records {records or 'unreadable'}; macOS's own check {raw}) · asking: {asked} after at most 5 s · "
+                f"all apps: {permissions.automation_status()}")
 
     @check("permissions: macOS answers JARVIS's notification request (a prompt, or a clear reason)", required=False,
            timeout=60)
