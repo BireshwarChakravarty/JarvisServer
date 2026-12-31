@@ -34,7 +34,7 @@ KEYCODES = {
 MODIFIERS = {"cmd": "command", "command": "command", "⌘": "command", "shift": "shift", "⇧": "shift",
              "alt": "option", "option": "option", "opt": "option", "⌥": "option", "ctrl": "control",
              "control": "control", "⌃": "control", "fn": "fn"}
-RISKY_KEYS = {("command", "delete"), ("command", "backspace"), ("command", "q")}
+RISKY_KEYS = {("command", "delete"), ("command", "backspace")}      # moves files to the bin; ⌘Q asks to save itself
 
 
 def is_risky(label: str) -> bool:
@@ -92,12 +92,17 @@ def click(x: float, y: float, double: bool = False, right: bool = False) -> None
     pt = (float(x), float(y))
     down, up, btn = ((Q.kCGEventRightMouseDown, Q.kCGEventRightMouseUp, Q.kCGMouseButtonRight) if right else
                      (Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp, Q.kCGMouseButtonLeft))
-    Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateMouseEvent(None, Q.kCGEventMouseMoved, pt, btn))
+    move = Q.CGEventCreateMouseEvent(None, Q.kCGEventMouseMoved, pt, btn)
+    Q.CGEventSetFlags(move, 0)
+    Q.CGEventPost(Q.kCGHIDEventTap, move)
     time.sleep(0.05)
     for n in ((1, 2) if double else (1,)):
         for kind in (down, up):
             ev = Q.CGEventCreateMouseEvent(None, kind, pt, btn)
             Q.CGEventSetIntegerValueField(ev, Q.kCGMouseEventClickState, n)
+            # a plain click, whatever keys happen to be held (⌘ would open a link in a background tab,
+            # ⌥ would download it)
+            Q.CGEventSetFlags(ev, 0)
             Q.CGEventPost(Q.kCGHIDEventTap, ev)
             time.sleep(0.02)
         time.sleep(0.06)
@@ -109,8 +114,7 @@ def press(combo: str) -> None:
     code, flags = KEYCODES[key], _flags(mods)
     for is_down in (True, False):
         ev = Q.CGEventCreateKeyboardEvent(None, code, is_down)
-        if flags:
-            Q.CGEventSetFlags(ev, flags)
+        Q.CGEventSetFlags(ev, flags)            # exactly these modifiers, not whatever is being held
         Q.CGEventPost(Q.kCGHIDEventTap, ev)
         time.sleep(0.02)
 

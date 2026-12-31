@@ -118,16 +118,14 @@
 <div id="hand" aria-hidden="true"><i></i></div>
 <div id="island" aria-live="polite"></div>
 
-<!-- Authorization sheet -->
-<div id="confirm" class="sheet-wrap" hidden>
-  <div class="sheet glass" role="dialog" aria-modal="true" aria-labelledby="confirm-text">
-    <div class="label gold">Authorization required</div>
-    <p id="confirm-text" class="sheet-text">—</p>
-    <div class="sheet-hint mono">Say “yes” or “no” · 👍 / 👎 to the camera</div>
-    <div class="sheet-actions">
-      <button id="confirm-no" class="btn ghost">Cancel</button>
-      <button id="confirm-yes" class="btn gold">Go ahead</button>
-    </div>
+<!-- A question before something that can't be undone: a small bar, nothing covers the screen -->
+<div id="confirm" class="ask-confirm glass" role="alertdialog" aria-labelledby="confirm-text" hidden>
+  <p id="confirm-text" class="ask-confirm-text">—</p>
+  <span class="ask-confirm-hint">Say yes or no</span>
+  <div class="ask-confirm-actions">
+    <button id="confirm-no" class="btn ghost">No</button>
+    <button id="confirm-yes" class="btn gold">Yes</button>
+    <button id="confirm-always" class="btn ghost" title="Yes, and don't ask about this kind of thing again">Always</button>
   </div>
 </div>
 

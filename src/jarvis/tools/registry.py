@@ -58,7 +58,7 @@ class Tool:
     description: str
     input_schema: dict
     func: Callable[..., Any]
-    confirm: bool = False
+    confirm: bool | Callable[[dict], Any] = False     # True, or args -> safety.Ask | None (None: just do it)
     confirm_message: str | Callable[[dict], str] | None = None
     category: str = "general"
     available: Callable[[], bool] | None = None
@@ -158,7 +158,7 @@ class ToolRegistry:
         params: dict[str, dict] | None = None,
         required: list[str] | None = None,
         name: str | None = None,
-        confirm: bool = False,
+        confirm: bool | Callable[[dict], Any] = False,
         confirm_message: str | Callable[[dict], str] | None = None,
         category: str = "general",
         available: Callable[[], bool] | None = None,
@@ -224,9 +224,16 @@ class ToolRegistry:
                 is_error=True,
             )
 
-        if tool.confirm and getattr(ctx, "confirm", None) is not None and ctx.require_confirmation:
-            action = tool.describe_action(args)
-            approved = await ctx.confirm(action)
+        ask = None
+        if callable(tool.confirm):
+            ask = tool.confirm(args)                     # routine actions come back None: just do them
+        elif tool.confirm:
+            from jarvis.core.safety import Ask
+
+            ask = Ask(tool.describe_action(args), f"tool:{tool.name}")
+        if ask is not None and getattr(ctx, "confirm", None) is not None and ctx.require_confirmation:
+            action = ask.action
+            approved = await ctx.confirm(action, kind=ask.kind)
             if not approved:
                 bus.emit("tool", name=name, status="declined", args=args)
                 return ToolResult(f"The user declined: {action}. Do not retry unless asked.", is_error=True)

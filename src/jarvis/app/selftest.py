@@ -678,6 +678,101 @@ def run() -> int:
         finally:
             subprocess.run(["pkill", "-x", "TextEdit"], capture_output=True)
 
+    @check("windows: minimise, restore, full screen, scroll and close a real window, each checked", required=False,
+           timeout=150)
+    def _():
+        import subprocess
+        import tempfile
+        import time as _t
+        from pathlib import Path as P
+
+        from AppKit import NSRunningApplication
+
+        from jarvis.mac import windows
+
+        doc = P(tempfile.mkdtemp()) / "jarvis-windows.txt"
+        doc.write_text("\n".join(f"Line {i}: the quick brown fox jumps over the lazy dog." for i in range(400)))
+        subprocess.run(["open", "-a", "TextEdit", str(doc)], capture_output=True, timeout=20)
+        steps = []
+        try:
+            for _ in range(40):
+                if NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.TextEdit"):
+                    pid, _name = windows.target("TextEdit")
+                    if windows.state(pid, "TextEdit")["windows"]:
+                        break
+                _t.sleep(0.5)
+            r = windows.minimize("text edit")
+            if not r.get("ok") or not r.get("minimized"):
+                raise RuntimeError(f"minimise: {r}")
+            steps.append("minimised")
+            r = windows.restore("TextEdit")
+            _t.sleep(0.6)
+            if windows.state(*windows.target("TextEdit"))["minimized"]:
+                raise RuntimeError(f"restore: {r}")
+            steps.append("restored")
+            r = windows.scroll("TextEdit", "down", 30)
+            steps.append(f"scrolled ({r.get('position', 'position unknown')})")
+            r = windows.full_screen("TextEdit", True)
+            steps.append("full screen" if r.get("ok") else f"full screen didn't take ({r.get('did')})")
+            if r.get("ok"):
+                r = windows.full_screen("TextEdit", False)
+                _t.sleep(1.0)
+                steps.append("back to a window" if r.get("ok") else "still full screen")
+            r = windows.close("TextEdit")
+            if not r.get("ok"):
+                raise RuntimeError(f"close: {r}")
+            steps.append("closed")
+            return " → ".join(steps)
+        finally:
+            subprocess.run(["pkill", "-x", "TextEdit"], capture_output=True)
+
+    @check("finding: British spelling, the app named in the request, the Dock; weak matches aren't clicked",
+           required=False, timeout=120)
+    def _():
+        import subprocess
+        import tempfile
+        import time as _t
+        from pathlib import Path as P
+
+        from jarvis.mac import screen_elements as se
+
+        doc = P(tempfile.mkdtemp()) / "jarvis-find.txt"
+        doc.write_text("hello")
+        subprocess.run(["open", "-a", "TextEdit", str(doc)], capture_output=True, timeout=20)
+        try:
+            el = None
+            for _ in range(30):
+                el = se.resolve("TextEdit minimise button")
+                if el is not None:
+                    break
+                _t.sleep(0.5)
+            if el is None or "minimize" not in el.label:
+                raise RuntimeError(f"'TextEdit minimise button' found {el.label if el else None!r}")
+            dock = se.resolve("Finder in the Dock")
+            if dock is None or dock.role != "AXDockItem":
+                raise RuntimeError(f"'Finder in the Dock' found {(dock.role, dock.label) if dock else None}")
+            weak = se.resolve("chat scroll arrow")
+            if weak is not None:
+                raise RuntimeError(f"a weak match would have been clicked: {weak.label!r}")
+            return f"minimise → {el.label!r} in {el.app} · Dock → {dock.label!r} · 'chat scroll arrow' → no click"
+        finally:
+            subprocess.run(["pkill", "-x", "TextEdit"], capture_output=True)
+
+    @check("notifications: a banner on screen is dismissed", required=False, timeout=60)
+    def _():
+        import subprocess
+        import time as _t
+
+        from jarvis.mac import windows
+
+        subprocess.run(["osascript", "-e", 'display notification "Self-test banner" with title "JARVIS"'],
+                       capture_output=True, timeout=20)
+        _t.sleep(1.5)
+        r = windows.dismiss_notifications()
+        if not r.get("dismissed"):
+            raise RuntimeError(f"{r.get('did')} (banners may not show on this Mac)")
+        return r["did"]
+
     @check("WhatsApp: reads the Mac app's chats (sample) and reports access on this Mac", timeout=60)
     def _():
         import os

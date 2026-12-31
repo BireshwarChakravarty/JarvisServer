@@ -31,10 +31,53 @@ def _parse_when(value: str) -> dt.datetime:
 
 
 # ═══════════════════════════════ apps & web ══════════════════════════════════
-@tool("Open (launch or bring to front) a Mac application by name, e.g. 'Safari', 'Visual Studio Code', 'Spotify'.",
-      {"name": _p("Application name")}, ["name"], category="apps")
+@tool("Open (launch or bring to front) a Mac application by name, e.g. 'Safari', 'Visual Studio Code', 'Spotify'. "
+      "Names the user uses for an app count too (\"Netflix\" may be the app called NFM): if it isn't found, ask which "
+      "app they mean and remember it with app_name.",
+      {"name": _p("Application name, as the user said it")}, ["name"], category="apps")
 def open_application(ctx, name: str):
-    return mac.open_app(name)
+    from jarvis.mac import apps
+
+    app, maybe = apps.find(name, ctx.cfg, ctx.memory)
+    if app is None:
+        err = LookupError(f"No app called {name!r}" + (f". Closest: {', '.join(maybe[:5])}" if maybe else "") +
+                          ". Ask which app they mean, then remember it with app_name.")
+        err.expected = True
+        raise err
+    subprocess.run(["open", app["path"]], capture_output=True, timeout=20)
+    out = {"did": f"opened {app['name']}" + (f" (for “{name}”)" if apps._norm(name) != apps._norm(app["name"]) else "")}
+    try:
+        from jarvis.mac import windows
+
+        import time as _t
+
+        for _ in range(20):                       # what's showing now, once it's up
+            _t.sleep(0.15)
+            if mac.frontmost_app(fallback=False) == app["name"]:
+                break
+        pid, nm = windows.target(app["name"], ctx.cfg, ctx.memory)
+        out.update(windows.state(pid, nm))
+    except Exception:
+        pass
+    return out
+
+
+@tool("Remember (or forget, or list) what the user calls an app: e.g. 'Netflix' is the app NFM. After that, "
+      "opening, finding and window actions understand the name.",
+      {"action": _p("remember, forget or list", enum=["remember", "forget", "list"]),
+       "name": _p("What the user calls it, e.g. Netflix"), "app": _p("The app's real name, e.g. NFM")},
+      ["action"], category="apps")
+def app_name(ctx, action: str, name: str = "", app: str = ""):
+    from jarvis.mac import apps
+
+    if action == "list":
+        return {k: v for k, v in (ctx.memory.get("app_aliases", {}) or {}).items()} or "No names taught yet."
+    if action == "forget":
+        return apps.forget(ctx.memory, name)
+    if not name or not app:
+        return "Say what they call it and which app it is."
+    real, _ = apps.match(app, apps.installed())
+    return apps.remember(ctx.memory, name, real["name"] if real else app)
 
 
 @tool("Quit a running Mac application.", {"name": _p("Application name")}, ["name"], category="apps")
@@ -115,7 +158,8 @@ def set_brightness(ctx, level: int):
                                          "dark_mode_off", "toggle_dark_mode", "empty_trash"])},
       ["action"], category="system")
 async def system_action(ctx, action: str):
-    if action == "empty_trash" and ctx.confirm and not await ctx.confirm("permanently empty the trash"):
+    if action == "empty_trash" and ctx.confirm and not await ctx.confirm("permanently empty the bin",
+                                                                          kind="system:empty-trash"):
         return "Cancelled."
     fn = {
         "lock_screen": mac.lock_screen,
@@ -182,18 +226,31 @@ def list_shortcuts(ctx):
     return {"count": len(names), "shortcuts": names[:150]}
 
 
-@tool("Run an AppleScript to automate any scriptable Mac app when no other tool fits. Returns its result.",
-      {"script": _p("AppleScript source")}, ["script"], confirm=True,
-      confirm_message="run an AppleScript", category="scripting")
+def _ask_applescript(args: dict):
+    from jarvis.core import safety
+
+    return safety.applescript(args.get("script", ""))
+
+
+def _ask_shell(args: dict):
+    from jarvis.core import safety
+
+    return safety.shell(args.get("command", ""))
+
+
+@tool("Run an AppleScript to automate any scriptable Mac app when no other tool fits. Returns its result. "
+      "Routine scripts (windows, scrolling, playback, reading) run straight away; ones that delete, send, buy, "
+      "restart or need administrator rights are confirmed with the user first, automatically.",
+      {"script": _p("AppleScript source")}, ["script"], confirm=_ask_applescript, category="scripting")
 def run_applescript(ctx, script: str):
     return mac.osascript(script, timeout=60) or "Done."
 
 
 @tool("Run a shell command in the user's home directory (zsh). Returns stdout/stderr. Use for developer tasks "
-      "like git status, brew, disk usage.",
+      "like git status, brew, disk usage, or making files and documents. Routine commands run straight away; "
+      "ones that delete, install, push, kill or need administrator rights are confirmed first, automatically.",
       {"command": _p("The command line"), "timeout": _p("Seconds before giving up (default 60)", I)},
-      ["command"], confirm=True, confirm_message=lambda a: f"run the command: {a.get('command', '')}",
-      category="scripting")
+      ["command"], confirm=_ask_shell, category="scripting")
 def run_shell(ctx, command: str, timeout: int = 60):
     if not ctx.cfg.get("safety.allow_shell", True):
         raise PermissionError("Shell access is disabled in the config (safety.allow_shell).")
@@ -547,7 +604,7 @@ async def find_on_screen(ctx, query: str):
     g = getattr(ctx.orchestrator, "guide", None)
     if g is None:
         return "On-screen guidance isn't available."
-    hits = await g.find(query)
+    hits = await g.find(_named(ctx, query))
     if not hits:
         return {"matches": [], "advice": "Nothing like that is on screen. It may be inside a menu that isn't open "
                                          "yet (point at the menu first), in another app, or need the window open."}
@@ -570,11 +627,20 @@ async def point_at(ctx, target: str, say: str, task: str = "", step: int = 1, to
     g = getattr(ctx.orchestrator, "guide", None)
     if g is None:
         return "On-screen guidance isn't available."
-    return await g.point(target, say=say, task=task, step=max(1, int(step)), total=max(1, int(total), int(step)),
+    return await g.point(_named(ctx, target), say=say, task=task, step=max(1, int(step)), total=max(1, int(total), int(step)),
                          style=style)
 
 
 # ═══════════════════════════════ doing it for them ═══════════════════════════
+def _named(ctx, target: str) -> str:
+    """The user's names for apps, made real: "Netflix in the Dock" → "NFM in the Dock" (ids pass through)."""
+    if not target or ":" in target and target.split(":")[0] in ("ax", "text"):
+        return target
+    from jarvis.mac import apps
+
+    return apps.expand(target, ctx.cfg, ctx.memory)
+
+
 def _confirmer(ctx):
     return ctx.confirm if (getattr(ctx, "confirm", None) is not None and ctx.require_confirmation) else None
 
@@ -590,11 +656,12 @@ async def click_on_screen(ctx, target: str, double: bool = False):
     g = getattr(ctx.orchestrator, "guide", None)
     if g is None:
         return "Acting on screen isn't available."
-    return await g.act(target, "click", double=bool(double), confirm=_confirmer(ctx))
+    return await g.act(_named(ctx, target), "click", double=bool(double), confirm=_confirmer(ctx))
 
 
 @tool("Click into a text field on screen and type into it yourself (a search box, a form field, a document). "
-      "Set submit to press Return afterwards (the user is asked first, since that may send or submit something).",
+      "Set submit to press Return afterwards (in a chat, mail or comment box the user is asked first, since that "
+      "sends it; a search box or form just goes).",
       {"target": _p("An id from find_on_screen, or a short description of the field"),
        "text": _p("What to type"), "submit": _p("Press Return after typing", B)},
       ["target", "text"], category="guide")
@@ -602,7 +669,7 @@ async def type_on_screen(ctx, target: str, text: str, submit: bool = False):
     g = getattr(ctx.orchestrator, "guide", None)
     if g is None:
         return "Acting on screen isn't available."
-    return await g.act(target, "type", text=text, submit=bool(submit), confirm=_confirmer(ctx))
+    return await g.act(_named(ctx, target), "type", text=text, submit=bool(submit), confirm=_confirmer(ctx))
 
 
 @tool("Press a key or shortcut in the app in front, e.g. 'cmd+n', 'cmd+shift+t', 'return', 'escape', 'tab', "
@@ -616,13 +683,97 @@ async def press_keys(ctx, keys: str):
     except ValueError as exc:
         return f"I don't know that key: {exc}."
     confirm = _confirmer(ctx)
-    if control.risky_keys(keys) and confirm is not None and not await confirm(f"press {keys}"):
+    if control.risky_keys(keys) and confirm is not None and not await confirm(f"press {keys}", kind="keys:delete"):
         return "The user said no. Don't retry."
     await asyncio.to_thread(control.press, keys)
     return f"Pressed {keys}."
 
 
-@tool("Scroll the window under the pointer (up, down, left or right) to reveal more before looking again.",
+# ── direct window actions: one call, checked, and they say what's on screen now ──────────────────
+def _win(fn, ctx, *args, **kw):
+    from jarvis.mac import windows
+
+    return fn(*args, cfg=ctx.cfg, memory=ctx.memory, **kw)
+
+
+@tool("Minimise an app's front window to the Dock (the app in front if none is named). Faster and surer than "
+      "clicking the yellow button. Says what's on screen afterwards.",
+      {"app": _p("App name, as the user said it (optional)")}, category="windows")
+def minimize_window(ctx, app: str = ""):
+    from jarvis.mac import windows
+
+    return _win(windows.minimize, ctx, app)
+
+
+@tool("Bring an app's minimised windows back from the Dock and put the app in front.",
+      {"app": _p("App name, as the user said it")}, ["app"], category="windows")
+def restore_window(ctx, app: str):
+    from jarvis.mac import windows
+
+    return _win(windows.restore, ctx, app)
+
+
+@tool("Close an app's front window (not the whole app; use quit_application for that). If the app asks to "
+      "save, the window stays open and the result says so.",
+      {"app": _p("App name, as the user said it (optional)")}, category="windows")
+def close_window(ctx, app: str = ""):
+    from jarvis.mac import windows
+
+    return _win(windows.close, ctx, app)
+
+
+@tool("Make an app's window full screen, or take it out of full screen. For a video on a web page, use "
+      "play_youtube with full_screen, or press_keys 'f' with the video in front.",
+      {"app": _p("App name (optional)"), "on": _p("true = full screen (default), false = back to a window", B)},
+      category="windows")
+def full_screen(ctx, app: str = "", on: bool = True):
+    from jarvis.mac import windows
+
+    return _win(windows.full_screen, ctx, app, on=bool(on))
+
+
+@tool("Scroll a named app's window (its chat, page or list) up or down, without the pointer having to be over "
+      "it. Says how far down it is afterwards.",
+      {"app": _p("App name (optional: the app in front)"),
+       "direction": _p("up, down, left or right", enum=["up", "down", "left", "right"]),
+       "amount": _p("How far, 1-50 lines (default 8)", I)}, ["direction"], category="windows")
+def scroll_window(ctx, direction: str, app: str = "", amount: int = 8):
+    from jarvis.mac import windows
+
+    return _win(windows.scroll, ctx, app, direction=direction, amount=amount)
+
+
+@tool("Dismiss the notification banners and alerts on screen (e.g. a 'Login Item added' notice).",
+      category="windows")
+def dismiss_notifications(ctx):
+    from jarvis.mac import windows
+
+    return windows.dismiss_notifications()
+
+
+@tool("Play a YouTube video: finds the best result for a search and opens it in the browser, full screen if "
+      "asked. One step instead of searching and clicking thumbnails.",
+      {"query": _p("What to search YouTube for"), "full_screen": _p("Make the video full screen", B)},
+      ["query"], category="media")
+async def play_youtube(ctx, query: str, full_screen: bool = False):
+    from jarvis.core import youtube
+
+    hit = await asyncio.to_thread(youtube.first_result, query)
+    if hit is None:
+        return f"YouTube found nothing for {query!r}."
+    await asyncio.to_thread(mac.open_target, hit["url"])
+    out = {"did": f"playing “{hit['title']}” on YouTube", "url": hit["url"]}
+    if full_screen:
+        from jarvis.mac import control
+
+        await asyncio.sleep(4.0)                  # the page loads and the video starts
+        await asyncio.to_thread(control.press, "f")
+        out["did"] += ", full screen"
+    return out
+
+
+@tool("Scroll the window under the pointer (up, down, left or right) to reveal more before looking again. "
+      "To scroll a particular app's window, use scroll_window.",
       {"direction": _p("up, down, left or right", enum=["up", "down", "left", "right"]),
        "amount": _p("How far, 1-50 lines (default 5)", I)}, ["direction"], category="guide")
 async def scroll_screen(ctx, direction: str, amount: int = 5):
@@ -754,8 +905,8 @@ def past_conversations(ctx, about: str = "", when: str = ""):
 
 
 @tool("Update JARVIS to the latest version: downloads the newest verified build, installs it (keeping "
-      "every permission) and restarts. JARVIS goes quiet for a minute or two.", category="self", confirm=True,
-      confirm_message="update myself and restart")
+      "every permission) and restarts. JARVIS goes quiet for a minute or two. Only when the user asks.",
+      category="self")
 async def update_jarvis(ctx):
     from jarvis.app.updater import start_update
 

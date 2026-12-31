@@ -40,6 +40,9 @@ log = logging.getLogger("jarvis")
 YES = re.compile(r"\b(yes|yeah|yep|yup|sure|do it|go ahead|confirm(ed)?|proceed|affirmative|please do|ok(ay)?|"
                  r"absolutely|of course|send it|go for it|correct|right)\b", re.IGNORECASE)
 NO = re.compile(r"\b(no|nope|nah|cancel|don'?t|stop|negative|wait|hold on|never ?mind|abort)\b", re.IGNORECASE)
+# "yes, and don't ask again": approves this kind of action for good (checked before NO, which "don't" would match)
+ALWAYS = re.compile(r"\b(always|don'?t (?:need to |have to )?ask(?: me)? (?:again|that again|any ?more)|"
+                    r"stop asking|no need to ask|you don'?t need to ask|from now on)\b", re.IGNORECASE)
 DISMISS = re.compile(r"^(?:(?:that'?s (?:all|it)|that will be all|thanks?(?: you)?|cheers|never ?mind|nothing|"
                      r"no thanks?|go to sleep|stand ?by|dismissed)[\s,.!]*)+$", re.IGNORECASE)
 
@@ -289,7 +292,8 @@ class Jarvis:
             return Guide(self.memory)
         from jarvis.mac import screen_elements as se
 
-        return Guide(self.memory, find=se.find, resolve=se.resolve, frontmost=lambda: se.frontmost()[1])
+        return Guide(self.memory, find=se.find, resolve=se.resolve, frontmost=lambda: se.frontmost()[1],
+                     look=se.signature, candidates=se.candidates)
 
     def _load_stt(self) -> str | None:
         try:
@@ -1314,16 +1318,28 @@ class Jarvis:
         self._openings.append(" ".join(words[:4]))
 
     # ═════════════════════════════ confirmation ══════════════════════════
-    async def confirm(self, action: str) -> bool:
-        """Ask before doing something consequential. Voice, ✋👍 gesture or HUD button."""
+    async def confirm(self, action: str, kind: str | None = None) -> bool:
+        """Ask before something consequential (only those reach here: see jarvis.core.safety). One short
+        spoken question, answered by voice, ✋👍 or the small prompt; nothing covers the screen. "Yes, and
+        don't ask again" approves that kind of action from then on."""
+        from jarvis.core.safety import can_stand
         from jarvis.voice.audio import record_utterance
 
         title = self.cfg.get("owner.title", "sir")
+        if not can_stand(kind):
+            kind = None                        # sending, money, admin rights: asked every time
+        standing = set(self.memory.get("approved_kinds", []) or []) if kind else set()
+        if kind and kind in standing:
+            bus.emit("tool", name="approval", status="done", summary=f"already approved: {action}")
+            return True
         confirm_id = f"c{int(time.time() * 1000)}"
         fut: asyncio.Future = self.loop.create_future()
         self._pending_confirm = fut
-        bus.emit("confirm", id=confirm_id, action=action)
-        question = f"Shall I {action}?" if len(action) < 160 else f"Shall I go ahead? I'm about to {action[:150]}."
+        self._always = False
+        bus.emit("confirm", id=confirm_id, action=action, kind=kind or "")
+        question = f"{action[0].upper()}{action[1:]}?" if len(action) < 120 else f"Shall I go ahead? {action[:110]}…"
+        if not question.lower().startswith(("shall", "should", "can", "may")):
+            question = f"Shall I {action}?" if len(action) < 120 else question
         if self.speaker:
             self.speaker.enqueue(question)
             await self.speaker.wait_done(timeout=30)
@@ -1350,6 +1366,9 @@ class Jarvis:
                     return None
                 reply = self._without_echo(await asyncio.to_thread(self.stt.transcribe, audio))
                 bus.emit("transcript", text=reply, source="voice")
+                if ALWAYS.search(reply):
+                    self._always = True
+                    return True
                 if NO.search(reply):
                     return False
                 if YES.search(reply):
@@ -1377,13 +1396,18 @@ class Jarvis:
             self._pending_confirm = None
         approved = bool(answer)
         bus.emit("confirm_result", id=confirm_id, approved=approved)
+        if approved and kind and getattr(self, "_always", False):
+            self.memory.set("approved_kinds", sorted(standing | {kind}))
+            if self.speaker:
+                self.speaker.enqueue("Right. I won't ask about that again.")
         if not approved and self.speaker:
             self.speaker.enqueue("Understood. Standing down." if answer is False else
                                  f"I'll take that as a no, {title}.")
         return approved
 
-    def resolve_confirmation(self, approved: bool) -> None:
+    def resolve_confirmation(self, approved: bool, always: bool = False) -> None:
         if self._pending_confirm is not None and not self._pending_confirm.done():
+            self._always = bool(always and approved)
             self._pending_confirm.set_result(approved)
 
     # ═════════════════════════════ greetings & presence ══════════════════
@@ -1737,7 +1761,7 @@ class Jarvis:
             self.interrupt()
             self._interrupt.set()
         elif kind == "confirm":
-            self.resolve_confirmation(bool(msg.get("approved")))
+            self.resolve_confirmation(bool(msg.get("approved")), bool(msg.get("always")))
         elif kind == "mute":
             await self.control("mute_mic" if msg.get("muted") else "unmute_mic")
         elif kind == "greet":

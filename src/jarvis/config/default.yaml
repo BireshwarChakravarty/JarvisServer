@@ -108,10 +108,10 @@ hud:
   toggle_hotkey: "<cmd>+<shift>+j"
 
 safety:
-  confirm_risky_actions: true  # JARVIS asks before sending messages, running shell, etc.
+  confirm_risky_actions: true  # asks first only before sending, deleting, buying, admin rights, installs and
+                               # restarts; routine actions (windows, scrolling, files, reading) just happen
   allow_shell: true
-  shell_allowlist: [ls, pwd, date, df, du, uptime, sw_vers, pmset, mdfind, open, git, brew]
-                               # commands he may run (each still confirmed); [] = any command
+  shell_allowlist: []          # [] = any command, judged by risk; or a list, to allow only those commands
 
 # Extra tools via Model Context Protocol servers (stdio). Example:
 # mcp_servers:

@@ -47,7 +47,9 @@ def style_for(completed: int) -> str:
 class Guide:
     def __init__(self, memory, speaker=None, find: Callable | None = None, resolve: Callable | None = None,
                  overlay=None, mouse: Callable | None = None, frontmost: Callable | None = None,
-                 hands=None) -> None:
+                 hands=None, look: Callable | None = None, candidates: Callable | None = None) -> None:
+        self.look = look                    # (rect) -> fingerprint of the screen there: did a click do anything?
+        self.candidates = candidates        # () -> what the last search saw, for "did you mean…"
         self.memory = memory
         self.hands = hands                  # jarvis.mac.control (click / type / press), injected in tests
         self.speaker = speaker
@@ -154,16 +156,27 @@ class Guide:
             return {"status": "unavailable", "why": "Acting on screen needs the Mac app."}
         el = await asyncio.to_thread(self._resolve, target)
         if el is None:
-            return {"status": "not_found", "target": target,
-                    "advice": "Not visible right now. Open the right window or menu first (find_on_screen shows what "
-                              "is there), or use a direct tool such as open_application."}
+            seen = await asyncio.to_thread(self.candidates) if self.candidates else []
+            return {"status": "not_found", "target": target, "did": "nothing (no confident match, so no click)",
+                    "closest": [{"id": c.get("id"), "label": c.get("label"), "kind": c.get("kind"), "app": c.get("app")}
+                                for c in seen][:5],
+                    "advice": "Pick one of `closest` by id if it's right, or use a direct tool (minimize_window, "
+                              "close_window, full_screen, scroll_window, open_application, press_keys)."}
         hands = self._hands()
         if confirm is not None:
-            risky = (action == "click" and hands.is_risky(el.label)) or (action == "type" and submit)
+            from jarvis.core import safety
+
+            risky = (action == "click" and hands.is_risky(el.label)) or (
+                action == "type" and submit and safety.submit(el.app or "", el.label))
             if risky:
                 what = (f"click “{el.label}”" if action == "click" else
-                        f"type “{text[:80]}” into {el.label} and press Return") + (f" in {el.app}" if el.app else "")
-                if not await confirm(what):
+                        f"send “{text[:80]}”") + (f" in {el.app}" if el.app else "")
+                word = (el.label or "").split()[0].lower() if action == "click" and el.label else "send"
+                try:
+                    ok = await confirm(what, kind=f"{action}:{(el.app or '').lower()}:{word}")
+                except TypeError:
+                    ok = await confirm(what)
+                if not ok:
                     return {"status": "declined", "did": "nothing", "why": f"The user said no to: {what}. Don't retry."}
         pid = (getattr(el, "extra", None) or {}).get("pid")
         await asyncio.to_thread(hands.bring_to_front, pid, el.app)
@@ -173,6 +186,7 @@ class Guide:
             self.overlay.show(rect, caption=f"{verb} {el.label[:40]}", style="hint", kind=el.kind)
         bus.emit("guide", state="acting", label=el.label, action=action)
         await asyncio.sleep(0.45)                       # long enough to see where he's about to click
+        before = await asyncio.to_thread(self.look, rect) if self.look else None
         try:
             cx, cy = el.x + el.w / 2, el.y + el.h / 2
             await asyncio.to_thread(hands.click, cx, cy, double)
@@ -187,9 +201,22 @@ class Guide:
                 self.overlay.done(True) if hasattr(self.overlay, "done") else self.overlay.hide()
         bus.emit("guide", state="acted", label=el.label, action=action)
         did = {"click": f"clicked {el.label}", "type": f"typed into {el.label}" + (" and pressed Return" if submit else "")}
-        return {"status": "done", "did": did.get(action, action),
-                "target": {"label": el.label, "kind": el.kind, "where": el.area, "app": el.app},
-                "next": "Look again with find_on_screen (or look_at_screen) before the next step: things move."}
+        out = {"status": "done", "did": did.get(action, action),
+               "target": {"label": el.label, "kind": el.kind, "where": el.area, "app": el.app}}
+        if self.look and before:
+            after = before
+            for _ in range(6):                          # up to ~0.9 s for the app to respond
+                await asyncio.sleep(0.15)
+                after = await asyncio.to_thread(self.look, rect)
+                if after != before:
+                    break
+            if after == before:
+                out["status"] = "no_change"
+                out["note"] = ("Clicked, but nothing on screen changed: it may not have registered or may be the "
+                               "wrong item. Don't report success; look again or try a direct tool.")
+            else:
+                out["now"] = {"app": after[1], "window": after[2]} if len(after) >= 3 else {}
+        return out
 
     async def _wait_click(self, rect, timeout: float, pad: float = 8.0) -> str:
         x, y, w, h = rect

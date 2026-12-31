@@ -16,7 +16,7 @@ class ToolContext:
     scheduler: Any = None        # jarvis.core.scheduler.Scheduler
     protocols: Any = None        # jarvis.core.protocols.Protocols
     orchestrator: Any = None     # back-reference for speak/listen
-    confirm: Callable[[str], Awaitable[bool]] | None = None
+    confirm: Callable[..., Awaitable[bool]] | None = None    # (action, kind=None) -> approved
     require_confirmation: bool = True
     extras: dict = field(default_factory=dict)
 

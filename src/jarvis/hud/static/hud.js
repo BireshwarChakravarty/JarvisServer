@@ -467,7 +467,8 @@
         break;
       case "airmouse": document.body.classList.toggle("airmouse", !!e.active); if (!e.replay) island(e.active ? "☝️ Air mouse on · pinch to click · ✋ to stop" : "Air mouse off"); break;
       case "attention": document.body.classList.toggle("unattended", !e.looking); break;
-      case "confirm": $("confirm-text").textContent = e.action; $("confirm").hidden = false; break;
+      case "confirm": $("confirm-text").textContent = /[?]$/.test(e.action) ? e.action : `${e.action}?`;
+        $("confirm-always").hidden = !e.kind; $("confirm").hidden = false; break;
       case "confirm_result": $("confirm").hidden = true; break;
       case "announce": if (!e.replay) island(e.text, e.priority === "high" ? "warn" : ""); break;
       case "alert": island(e.message, "err"); break;
@@ -500,6 +501,7 @@
   $("btn-hand").onclick = () => send({ type: "hand_control" });   // toggles
   $("confirm-yes").onclick = () => send({ type: "confirm", approved: true });
   $("confirm-no").onclick = () => send({ type: "confirm", approved: false });
+  $("confirm-always").onclick = () => send({ type: "confirm", approved: true, always: true });
   document.addEventListener("keydown", (ev) => {
     const typing = document.activeElement === $("cmd");
     if (ev.key === "Escape") { send({ type: "stop" }); $("cmd").blur(); }
@@ -579,6 +581,7 @@
     }
     if (msg.type === "listen") handle({ type: "state", state: "listening" });
     if (msg.type === "stop") handle({ type: "state", state: "idle" });
+    if (msg.type === "confirm") handle({ type: "confirm_result", approved: msg.approved });
   }
 
   connect();

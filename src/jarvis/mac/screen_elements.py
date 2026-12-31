@@ -38,6 +38,23 @@ ROLE_WORDS = {
 }
 STOP = {"the", "a", "an", "to", "on", "in", "of", "for", "my", "me", "click", "press", "tap", "find", "where",
         "is", "button", "menu", "item", "option", "icon", "field", "box", "please", "show", "that", "this", "it"}
+# one spelling for both sides, so "minimise" finds macOS's "minimize button"
+SPELLING = {"minimise": "minimize", "minimised": "minimized", "maximise": "maximize", "centre": "center",
+            "colour": "color", "colours": "colors", "favourite": "favorite", "favourites": "favorites",
+            "organise": "organize", "customise": "customize", "personalise": "personalize", "cancelled": "canceled",
+            "licence": "license", "programme": "program", "dialogue": "dialog", "grey": "gray", "behaviour": "behavior",
+            "analyse": "analyze", "x": "close"}
+# what a role word in the request asks for
+ROLE_INTENT = {
+    "link": {"AXLink"}, "tab": {"AXTab", "AXRadioButton"}, "checkbox": {"AXCheckBox", "AXSwitch"},
+    "switch": {"AXSwitch", "AXCheckBox"}, "field": {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"},
+    "search": {"AXSearchField", "AXTextField"}, "menu": {"AXMenuBarItem", "AXMenuItem", "AXMenuButton", "AXPopUpButton"},
+    "button": {"AXButton", "AXToolbarButton", "AXMenuButton", "AXPopUpButton", "AXDockItem"},
+    "thumbnail": {"AXImage", "AXLink", "AXGroup"}, "image": {"AXImage"}, "picture": {"AXImage"},
+    "icon": {"AXDockItem", "AXImage", "AXButton"}, "slider": {"AXSlider"},
+}
+# below this, a match is a guess: JARVIS asks or looks again instead of clicking it
+MIN_ACT_SCORE = 5.0
 
 
 @dataclass
@@ -71,7 +88,8 @@ class Element:
 
 # ── ranking (pure: unit-tested) ─────────────────────────────────────────
 def _norm(s: str) -> str:
-    return re.sub(r"[^a-z0-9 ]+", " ", (s or "").lower().replace("…", " ").replace("...", " ")).strip()
+    t = re.sub(r"[^a-z0-9 ]+", " ", (s or "").lower().replace("…", " ").replace("...", " ")).strip()
+    return " ".join(SPELLING.get(w, w) for w in t.split())
 
 
 def _words(s: str) -> list[str]:
@@ -109,6 +127,9 @@ def score(el: Element, query: str) -> float:
         s += 1
     if "menu" in query.lower() and el.role in ("AXMenuBarItem", "AXMenuItem", "AXMenuButton", "AXPopUpButton"):
         s += 1
+    wanted = set().union(*(ROLE_INTENT[w] for w in _norm(query).split() if w in ROLE_INTENT)) if query else set()
+    if wanted:
+        s += 1.0 if el.role in wanted else -1.5          # "the link", "the search field": that kind of thing
     if not el.enabled:
         s -= 2
     if el.source == "text":
@@ -163,7 +184,14 @@ def _frame(el) -> tuple[float, float, float, float] | None:
     return None
 
 
+WINDOW_BUTTONS = {"AXCloseButton": "close button", "AXMinimizeButton": "minimize button",
+                  "AXZoomButton": "zoom button", "AXFullScreenButton": "full screen button"}
+
+
 def _label(el, role: str) -> str:
+    sub = _attr(el, "AXSubrole")
+    if sub in WINDOW_BUTTONS:                  # the window's own red / yellow / green buttons
+        return WINDOW_BUTTONS[sub]
     for name in ("AXTitle", "AXDescription", "AXLabel", "AXHelp", "AXPlaceholderValue", "AXIdentifier"):
         v = _attr(el, name)
         if isinstance(v, str) and v.strip():
@@ -231,6 +259,8 @@ def ax_elements(pid: int | None = None, app_name: str = "", max_nodes: int = 250
     for w in _attr(app, "AXWindows") or []:
         if focused is None or w != focused:
             roots.append((w, "window"))
+    if not roots:                              # the Dock (and apps like it) keep their items on the app itself
+        roots.append((app, "dock" if app_name == "Dock" else "app"))
     out: list[Element] = []
     deadline = time.monotonic() + budget_s
     stack = [(r, area, 0) for r, area in reversed(roots)]
@@ -338,8 +368,8 @@ def text_elements(app_name: str = "", pid: int | None = None) -> list[Element]:
             if not Path(f).exists():
                 continue
             for text, box, conf in recognise_text(f):
-                if conf < 0.3:
-                    continue
+                if conf < 0.5 or len(re.sub(r"[^A-Za-z0-9]", "", text)) < 2:
+                    continue                    # garbled or half-read words aren't something to click
                 x, y, w, h = vision_box_to_global(box, fr)
                 out.append(Element(f"text:{len(out)}", "AXStaticText", text[:120], x, y, w, h, source="text",
                                    app=app_name, area="screen", extra={"pid": pid}))
@@ -350,14 +380,71 @@ def text_elements(app_name: str = "", pid: int | None = None) -> list[Element]:
 _LAST: dict[str, Element] = {}
 
 
+def scope(query: str, apps: list[tuple[int, str]]) -> tuple[int | None, str, str]:
+    """(pid, app, what's left of the request) when the request names a running app ("the NFM minimise
+    button", "Netflix in the Dock"): look in that app, and don't match its name against labels."""
+    q = _norm(query)
+    if re.search(r"\bdock\b", q):
+        dock = next(((p, n) for p, n in apps if n == "Dock"), None)
+        if dock:
+            rest = re.sub(r"\b(in|on|from) the dock\b|\bdock\b", " ", q)
+            return dock[0], "Dock", " ".join(rest.split())
+    best = None
+    for pid, name in apps:
+        n = _norm(name)
+        if n and n not in ("dock", "finder") and re.search(rf"\b{re.escape(n)}\b", q):
+            if best is None or len(n) > len(_norm(best[1])):
+                best = (pid, name)
+    if best:
+        rest = re.sub(rf"\b(in |on |of )?{re.escape(_norm(best[1]))}('s)?\b", " ", q)
+        return best[0], best[1], " ".join(rest.split()) or q
+    return None, "", query
+
+
+def running_apps() -> list[tuple[int, str]]:
+    from AppKit import NSWorkspace
+
+    return [(int(a.processIdentifier()), str(a.localizedName() or "")) for a in NSWorkspace.sharedWorkspace().runningApplications()
+            if a.localizedName()]
+
+
+def own_windows() -> list[tuple[float, float, float, float]]:
+    """JARVIS's own windows on screen (the HUD, the pill, captions): their words aren't targets."""
+    import os
+
+    try:
+        import Quartz
+
+        infos = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
+        out = []
+        for w in infos or []:
+            if int(w.get("kCGWindowOwnerPID", 0)) == os.getpid():
+                b = w.get("kCGWindowBounds") or {}
+                out.append((float(b.get("X", 0)), float(b.get("Y", 0)), float(b.get("Width", 0)), float(b.get("Height", 0))))
+        return out
+    except Exception:
+        return []
+
+
+def outside(el: Element, rects: list[tuple[float, float, float, float]]) -> bool:
+    cx, cy = el.x + el.w / 2, el.y + el.h / 2
+    return not any(x <= cx <= x + w and y <= cy <= y + h for x, y, w, h in rects)
+
+
 def find(query: str, limit: int = 5, use_text: bool = True) -> list[dict]:
-    """Best matches for `query` in the frontmost app (then on screen as text)."""
+    """Best matches for `query` in the app it names, or the frontmost app (then on screen as text)."""
     pid, app = frontmost() if IS_MAC else (None, "")
+    if IS_MAC:
+        spid, sapp, rest = scope(query, running_apps())
+        if spid is not None:
+            pid, app, query = spid, sapp, rest
     els = ax_elements(pid, app)
     hits = rank(els, query, limit)
-    if use_text and (not hits or hits[0][1] < 5):
+    if use_text and app != "Dock" and (not hits or hits[0][1] < MIN_ACT_SCORE):
         try:
-            hits = rank(els + text_elements(app, pid), query, limit)
+            mine = own_windows()
+            seen = [e for e in text_elements(app, pid) if outside(e, mine)]
+            hits = rank(els + seen, query, limit)
         except Exception as exc:
             log.info("text recognition unavailable: %s", exc)
     _LAST.clear()
@@ -369,8 +456,51 @@ def find(query: str, limit: int = 5, use_text: bool = True) -> list[dict]:
 
 
 def resolve(target: str) -> Element | None:
-    """An id from the last find(), or a description to find now."""
+    """An id from the last find(), or a description to find now, if it matches well enough to act on.
+    A weak match comes back None: better to look again (or ask) than to click the wrong thing."""
     if target in _LAST:
         return _LAST[target]
-    got = find(target, limit=1)
-    return _LAST.get(got[0]["id"]) if got else None
+    got = find(target, limit=3)
+    if not got or got[0]["score"] < MIN_ACT_SCORE:
+        return None
+    return _LAST.get(got[0]["id"])
+
+
+def signature(rect: tuple[float, float, float, float] | None = None, pad: float = 240.0) -> tuple:
+    """A cheap fingerprint of what's on screen around a place, plus the front app and window, to tell
+    whether a click did anything. Compared, never stored."""
+    import hashlib
+
+    try:
+        pid, app = frontmost()
+        title = ""
+        try:
+            AS = _ax()
+            win = _attr(AS.AXUIElementCreateApplication(pid), "AXFocusedWindow")
+            title = str(_attr(win, "AXTitle") or "") if win is not None else ""
+        except Exception:
+            pass
+        digest = ""
+        try:
+            import Quartz
+
+            if rect is not None:
+                x, y, w, h = rect
+                area = Quartz.CGRectMake(x - pad, y - pad, w + 2 * pad, h + 2 * pad)
+            else:
+                area = Quartz.CGRectInfinite
+            img = Quartz.CGWindowListCreateImage(area, Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID,
+                                                 Quartz.kCGWindowImageNominalResolution)
+            if img is not None:
+                data = Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(img))
+                digest = hashlib.blake2b(bytes(data)[::97], digest_size=12).hexdigest()   # a sample is plenty
+        except Exception:
+            pass
+        return (pid, app, title, digest)
+    except Exception:
+        return ()
+
+
+def candidates() -> list[dict]:
+    """What the last find() saw (for "not found: did you mean …?")."""
+    return [{**e.public()} for e in list(_LAST.values())[:5]]
