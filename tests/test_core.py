@@ -118,3 +118,14 @@ def test_diagnostics_reports_the_camera_and_failed_actions():
     assert "actions" in bad and "click_on_screen" in bad["actions"]["detail"]
     assert not health.summary(health.check(j)).startswith("All systems")
     RECENT_FAILURES.clear()
+
+
+def test_codes_emails_file_names_and_lists_are_said_properly():
+    from jarvis.voice.text import speech_form
+
+    assert "B A one four two" in speech_form("Your flight is BA 142.")
+    assert "priya at example dot com" in speech_form("Email priya@example.com")
+    assert "report final v2" in speech_form("Saved report_final_v2.pdf")
+    assert speech_form("**Done.** Three things:\n- one\n- two") == "Done. Three things: one, two"
+    assert speech_form("CPU at 12%") == "CPU at 12%"                       # numbers with units left alone
+    assert speech_form("15 unread messages") == "15 unread messages"

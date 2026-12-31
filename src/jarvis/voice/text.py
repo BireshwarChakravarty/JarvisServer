@@ -175,9 +175,32 @@ def _keep_stop(m: re.Match, spoken: str) -> str:
     return spoken
 
 
+_DIGIT_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+# a flight or code: two capital letters then a number ("BA 142", "AI 101"): said letter by letter, digit by digit
+_CODE = re.compile(r"\b([A-Z]{2})\s?(\d{2,4})\b(?!\s*(?:%|percent|GB|MB|TB|km|mph|°|degrees|minutes|hours|"
+                   r"seconds|days|years|people|rupees|pounds|dollars))")
+_EMAIL = re.compile(r"\b([A-Za-z0-9._%+-]+)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\b")
+_LEFTOVER = re.compile(r"(?<!\w)[*_#`~]{1,3}|[*_#`~]{1,3}(?!\w)|^\s*(?:[-•▪︎]|\d+[.)])\s+", re.MULTILINE)
+
+
+def _say_code(m: re.Match) -> str:
+    return " ".join(m.group(1)) + " " + " ".join(_DIGIT_WORDS[int(d)] for d in m.group(2))
+
+
+def _say_email(m: re.Match) -> str:
+    user = re.sub(r"[._]", " dot ", m.group(1)).replace("  ", " ")
+    return f"{user} at {m.group(2).replace('.', ' dot ')}"
+
+
 def speech_form(text: str) -> str:
     """Rewrite written text the way a person would say it aloud (British conventions)."""
     text = _EMOJI.sub("", text)
+    text = re.sub(r"\n\s*(?:[-•▪︎]|\d+[.)])\s+", ", ", text)        # list items: said as a list, with pauses
+    text = re.sub(r":\s*,\s*", ": ", text)
+    text = _LEFTOVER.sub(" ", text)                      # stray markdown: asterisks, hashes, list markers
+    text = _EMAIL.sub(_say_email, text)                  # "priya at example dot com", not run together
+    text = re.sub(r"(?<=[A-Za-z0-9])_(?=[A-Za-z0-9])", " ", text)   # report_final_v2 → report final v2
+    text = _CODE.sub(_say_code, text)
     text = _TIME.sub(lambda m: _keep_stop(m, _say_time(m)), text)
     text = _AMPM.sub(lambda m: _keep_stop(m, _say_time(_TIME.match(f"{m.group(1)}:00{m.group(2)}m"))
                                           .replace(" o'clock in", " in")), text)

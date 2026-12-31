@@ -402,10 +402,31 @@ def scope(query: str, apps: list[tuple[int, str]]) -> tuple[int | None, str, str
 
 
 def running_apps() -> list[tuple[int, str]]:
-    from AppKit import NSWorkspace
+    """(pid, name) of running apps. The window server's list comes first: it's always current, where
+    NSWorkspace's list only refreshes while the main run loop turns (and an app opened a moment ago can be
+    missing from it)."""
+    out, seen = [], set()
+    try:
+        import Quartz
 
-    return [(int(a.processIdentifier()), str(a.localizedName() or "")) for a in NSWorkspace.sharedWorkspace().runningApplications()
-            if a.localizedName()]
+        for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID) or []:
+            pid, name = int(w.get("kCGWindowOwnerPID", 0)), str(w.get("kCGWindowOwnerName", "") or "")
+            if pid and name and pid not in seen:
+                seen.add(pid)
+                out.append((pid, name))
+    except Exception:
+        pass
+    try:
+        from AppKit import NSWorkspace
+
+        for a in NSWorkspace.sharedWorkspace().runningApplications():
+            pid = int(a.processIdentifier())
+            if a.localizedName() and pid not in seen:
+                seen.add(pid)
+                out.append((pid, str(a.localizedName())))
+    except Exception:
+        pass
+    return out
 
 
 def own_windows() -> list[tuple[float, float, float, float]]:

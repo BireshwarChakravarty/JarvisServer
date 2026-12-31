@@ -20,6 +20,7 @@ import logging
 log = logging.getLogger("jarvis.mini")
 
 W, H = 250, 48
+WIDE = 440            # while it asks a question (with Yes / No)
 ACTIVE = {"listening", "transcribing", "thinking", "working", "speaking", "error"}
 LINGER = 3.5          # seconds it stays after he goes quiet
 _panel: MiniPanel | None = None
@@ -40,7 +41,8 @@ class MiniPanel:
         self.visible = False
         self.enabled = bool(cfg.get("app.mini_panel", True))
         self.only_when_active = bool(cfg.get("app.mini_hide_when_idle", True))
-        self.armed = False          # the main window is minimised / closed / hidden
+        self.armed = False          # the main window is minimised / closed / hidden, or you're in another app
+        self.ready = lambda: True   # setup finished (no capsule over the setup screens)
         self.active = False         # JARVIS is listening, thinking, speaking…
         self._linger = None
         import threading
@@ -181,6 +183,18 @@ class MiniPanel:
         except Exception as exc:
             log.debug("mini hide: %s", exc)
 
+    def asking(self, on: bool) -> None:
+        """Wider while a question with Yes / No is on it; back to its usual size after."""
+        if self.window is None:
+            return
+        try:
+            self.window.resize(WIDE if on else W, H)
+            x, y = self._position()
+            if x is not None and not self.cfg.get("app.mini_position"):
+                self.window.move(int(x - ((WIDE - W) / 2 if on else 0)), int(y))
+        except Exception as exc:
+            log.debug("mini resize: %s", exc)
+
     def set_click_through(self, active: bool) -> None:
         if self.window is None:
             return
@@ -215,10 +229,20 @@ def watch_app_hide(panel: MiniPanel) -> None:
             def didUnhide_(self, note):
                 self.panel.hide()
 
+            # you've gone to another app (a film full screen, your work): the capsule keeps JARVIS in view
+            def didResign_(self, note):
+                if self.panel.ready():
+                    self.panel.show()
+
+            def didBecome_(self, note):
+                self.panel.hide()
+
         obs = _HideObserver.alloc().initWithPanel_(panel)
         nc = AppKit.NSNotificationCenter.defaultCenter()
         nc.addObserver_selector_name_object_(obs, "didHide:", AppKit.NSApplicationDidHideNotification, None)
         nc.addObserver_selector_name_object_(obs, "didUnhide:", AppKit.NSApplicationDidUnhideNotification, None)
+        nc.addObserver_selector_name_object_(obs, "didResign:", AppKit.NSApplicationDidResignActiveNotification, None)
+        nc.addObserver_selector_name_object_(obs, "didBecome:", AppKit.NSApplicationDidBecomeActiveNotification, None)
         panel._observer = obs   # keep it alive
     except Exception as exc:
         log.info("mini panel: app-hide watch skipped: %s", exc)

@@ -711,6 +711,8 @@ def run() -> int:
                 raise RuntimeError(f"restore: {r}")
             steps.append("restored")
             r = windows.scroll("TextEdit", "down", 30)
+            if r.get("position", "").startswith("0%"):
+                raise RuntimeError(f"scrolling didn't move the document: {r}")
             steps.append(f"scrolled ({r.get('position', 'position unknown')})")
             r = windows.full_screen("TextEdit", True)
             steps.append("full screen" if r.get("ok") else f"full screen didn't take ({r.get('did')})")
@@ -747,7 +749,12 @@ def run() -> int:
                     break
                 _t.sleep(0.5)
             if el is None or "minimize" not in el.label:
-                raise RuntimeError(f"'TextEdit minimise button' found {el.label if el else None!r}")
+                pid, app, rest = se.scope("TextEdit minimise button", se.running_apps())
+                seen = se.ax_elements(pid, app) if pid else []
+                buttons = [(e.role, e.label) for e in seen if "button" in e.label.lower() or e.role == "AXButton"][:8]
+                raise RuntimeError(f"'TextEdit minimise button' found {el.label if el else None!r}; scope {app!r}/"
+                                   f"{rest!r}; {len(seen)} elements; buttons {buttons}; top "
+                                   f"{[(h['label'], h['score']) for h in se.find('TextEdit minimise button', 3)]}")
             dock = se.resolve("Finder in the Dock")
             if dock is None or dock.role != "AXDockItem":
                 raise RuntimeError(f"'Finder in the Dock' found {(dock.role, dock.label) if dock else None}")

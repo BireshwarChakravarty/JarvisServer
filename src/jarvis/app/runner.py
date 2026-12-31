@@ -144,6 +144,7 @@ def run_app() -> None:
         return False
 
     window.events.closing += on_closing
+    mini.ready = sup.setup_done
     window.events.minimized += lambda: sup.setup_done() and mini.show()
     window.events.restored += mini.hide
     window.events.shown += mini.hide

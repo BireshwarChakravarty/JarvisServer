@@ -52,17 +52,20 @@ def _frame(el):
 def target(app: str = "", cfg=None, memory=None) -> tuple[int, str]:
     """(pid, name) of the app meant: by name (aliases and window titles count), else the one in front
     that isn't JARVIS. Raises LookupError with likely names when nothing matches."""
-    from AppKit import NSWorkspace
+    from AppKit import NSRunningApplication
 
     from jarvis.mac import apps
-    from jarvis.mac.screen_elements import frontmost
+    from jarvis.mac.screen_elements import frontmost, running_apps
 
     if not (app or "").strip():
         return frontmost()
-    running = [a for a in NSWorkspace.sharedWorkspace().runningApplications() if a.localizedName()]
-    pool = [{"name": str(a.localizedName()), "display": "", "bundle": str(a.bundleIdentifier() or ""),
-             "path": str(a.bundleURL().path() if a.bundleURL() else ""), "pid": int(a.processIdentifier())}
-            for a in running if a.activationPolicy() == 0]
+    pool = []
+    for pid, name in running_apps():
+        a = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if a is None or a.activationPolicy() != 0:          # regular apps only (not agents and helpers)
+            continue
+        pool.append({"name": str(a.localizedName() or name), "display": "", "bundle": str(a.bundleIdentifier() or ""),
+                     "path": str(a.bundleURL().path() if a.bundleURL() else ""), "pid": pid})
     hit, maybe = apps.match(app, pool, apps.aliases(cfg, memory), apps.window_titles())
     if hit is None:
         err = LookupError(f"{app} isn't open" + (f" (open now: {', '.join(maybe[:4])})" if maybe else "") + ".")
@@ -225,6 +228,14 @@ def scroll(app: str = "", direction: str = "down", amount: int = 5, cfg=None, me
     time.sleep(0.12)
     Quartz.CGWarpMouseCursorPosition(home)                # the pointer goes back where you left it
     after = _position(area)
+    if before is not None and after == before and direction in ("up", "down"):
+        # the window didn't take the scroll (some don't from a synthetic wheel): move its scroll bar instead
+        bar = _attr(area, "AXVerticalScrollBar")
+        step = min(0.5, 0.02 * n)
+        target = max(0.0, min(1.0, before / 100 + (step if direction == "down" else -step)))
+        if bar is not None and _set(bar, "AXValue", target):
+            time.sleep(0.1)
+            after = _position(area)
     out = {"did": f"scrolled {name} {direction}", "ok": True, **state(pid, name)}
     if after is not None:
         out["position"] = f"{after}% of the way down"

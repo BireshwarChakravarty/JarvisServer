@@ -65,6 +65,11 @@ class Supervisor:
                     continue
                 if e.get("type") == "state":
                     mini.set_active(e.get("state") in ACTIVE)
+                elif e.get("type") == "confirm":
+                    mini.asking(True)
+                    mini.set_active(True)
+                elif e.get("type") == "confirm_result":
+                    mini.asking(False)
                 elif e.get("type") in ("announce", "wake") and not e.get("replay"):
                     mini.set_active(True)
                     if bus.state.get("state") not in ACTIVE:

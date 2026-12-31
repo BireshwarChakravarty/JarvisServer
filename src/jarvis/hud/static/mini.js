@@ -110,20 +110,31 @@
       case "agenda": agenda = e.events || []; if (state === "idle") idleLine(); break;
       case "announce": if (!e.replay) { wake(); say(e.text); if (!ACTIVE.includes(state)) setState(state); } break;
       case "mic": if (e.muted) setState("muted"); break;
+      case "confirm": if (!e.replay) {
+        wake(); queue = []; clearTimeout(timer); timer = null;
+        document.body.classList.add("asking"); $("ask").hidden = false;
+        $("st").textContent = "Say yes or no";
+        setTimeout(() => show(/[?]$/.test(e.action) ? e.action : `${e.action}?`), 60);   // after the widening
+      } break;
+      case "confirm_result": document.body.classList.remove("asking"); $("ask").hidden = true; setState(state); break;
     }
   }
 
   // click (not a drag) brings the full HUD back
   let down = null;
-  document.addEventListener("mousedown", (ev) => (down = [ev.screenX, ev.screenY]));
+  document.addEventListener("mousedown", (ev) => (down = ev.target.closest("button") ? null : [ev.screenX, ev.screenY]));
   document.addEventListener("mouseup", (ev) => {
     if (down && Math.hypot(ev.screenX - down[0], ev.screenY - down[1]) < 4) fetch("/api/app/show", { method: "POST" }).catch(() => {});
     down = null;
   });
+  let sock = null;
+  const answer = (approved) => { if (sock && sock.readyState === 1) sock.send(JSON.stringify({ type: "confirm", approved })); };
+  $("ask-yes").onclick = () => answer(true);
+  $("ask-no").onclick = () => answer(false);
 
   function connect() {
     if (new URLSearchParams(location.search).has("demo")) { window.__handle = handle; setState("idle"); return; }
-    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+    const ws = sock = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
     ws.onmessage = (m) => { try { handle(JSON.parse(m.data)); } catch (err) { console.error(err); } };
     ws.onclose = () => setTimeout(connect, 1500);
   }
